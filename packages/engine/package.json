@@ -1,0 +1,9 @@
+{
+  "name": "@scalelab/engine",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@scalelab/schema": "workspace:*"
+  }
+}

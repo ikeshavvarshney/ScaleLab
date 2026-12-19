@@ -1,0 +1,12 @@
+{
+  "name": "@scalelab/cli",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/index.ts"
+  },
+  "dependencies": {
+    "@scalelab/engine": "workspace:*",
+    "@scalelab/schema": "workspace:*"
+  }
+}
