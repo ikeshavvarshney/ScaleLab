@@ -1,0 +1,19 @@
+{
+  "testRunner": "vitest",
+  "plugins": ["@stryker-mutator/vitest-runner"],
+  "ignorePatterns": ["**/dist", "coverage", "playwright-report", "test-results", "reports", "docs"],
+  "coverageAnalysis": "perTest",
+  "mutate": ["packages/engine/src/scheduler.ts", "packages/engine/src/ring.ts"],
+  "vitest": {
+    "configFile": "vitest.mutation.config.ts",
+    "related": true
+  },
+  "reporters": ["progress", "clear-text"],
+  "thresholds": {
+    "high": 90,
+    "low": 65,
+    "break": 85
+  },
+  "concurrency": 2,
+  "timeoutMS": 15000
+}
