@@ -11,6 +11,11 @@ type Event =
   | { type: 'receive'; request: string; edge: string; epoch: number }
   | { type: 'complete'; request: string; node: string }
   | { type: 'wake'; node: string }
+  | { type: 'autoscale'; node: string }
+  | { type: 'job-retry'; job: string }
+  | { type: 'job-receive'; job: string; edge: string; epoch: number }
+  | { type: 'job-complete'; job: string; node: string; attempt: number }
+  | { type: 'replicate'; node: string; key: number; version: number }
 
 interface Request {
   trace: Trace
@@ -19,6 +24,13 @@ interface Request {
   hops: number
   location?: string
   fills: { node: string; epoch: number; revision: number }[]
+}
+interface Job {
+  trace: Trace
+  broker: string
+  attempt: number
+  ordinal: number
+  sourceHash: number
 }
 
 interface NodeState {
@@ -44,6 +56,16 @@ interface NodeState {
   ordinal: number
   carry: number
   rate: number
+  tokens: number
+  tokensAt: number
+  scaleAt: number
+  windowAt: number
+  windowUtilization: number
+  jobs: Set<string>
+  versions: Map<number, number>
+  replication: Map<number, { version: number; issued: number }>
+  replicaReads: number
+  staleReads: number
 }
 
 interface LinkState {
@@ -54,12 +76,15 @@ interface LinkState {
   partitioned: boolean
   epoch: number
   inFlight: number
+  transferred: number
+  dropped: number
 }
 
 const trafficTick = 10
-const priorities = { fault: 0, timeout: 1, receive: 2, complete: 2, wake: 2, arrival: 3 } satisfies Record<Event['type'], number>
+const priorities = { fault: 0, timeout: 1, receive: 2, complete: 2, wake: 2,
+  'job-retry': 2, 'job-receive': 2, 'job-complete': 2, replicate: 2, autoscale: 3, arrival: 4 } satisfies Record<Event['type'], number>
 const failureCounts = (): Record<Failure, number> => ({
-  timeout: 0, offline: 0, unroutable: 0, partition: 0, 'packet-loss': 0, 'queue-full': 0,
+  timeout: 0, offline: 0, unroutable: 0, partition: 0, 'packet-loss': 0, 'queue-full': 0, 'rate-limit': 0, 'read-only': 0,
 })
 
 export class Simulation {
@@ -68,17 +93,24 @@ export class Simulation {
   private readonly edges = new Map<string, LinkState>()
   private readonly downstream = new Map<string, LinkState[]>()
   private readonly caches: NodeState[] = []
+  private readonly replicas = new Map<string, NodeState[]>()
   private readonly scheduler = new Scheduler<Event>()
   private readonly pending = new Map<string, Request>()
+  private readonly jobs = new Map<string, Job>()
   private readonly transit = new Map<string, LinkState>()
   private readonly retained = new Map<string, Trace>()
   private readonly history = new Ring<TimelineEvent>(limits.history)
+  private readonly failureHistory = new Ring<TimelineEvent>(300)
+  private readonly faultHistory = new Ring<TimelineEvent>(limits.faults + 100)
   private readonly latencies: Uint32Array
   private readonly failures = failureCounts()
   private readonly keyRevisions = new Map<number, number>()
   private arrived = 0
   private succeeded = 0
   private failed = 0
+  private jobsAccepted = 0
+  private jobsCompleted = 0
+  private jobsFailed = 0
   private latencyTotal = 0
   private latencyRevision = -1
   private percentiles = [0, 0, 0]
@@ -97,15 +129,26 @@ export class Simulation {
         peakQueue: 0, received: 0, finished: 0, rejected: 0, cursor: 0,
         nextStart: 0, entries: new Map(), hits: 0, misses: 0, ordinal: 0,
         carry: 0, rate: spec.type === 'traffic' ? spec.rate : 0,
+        tokens: spec.type === 'gateway' ? spec.burst * 1_000 : 0, tokensAt: 0,
+        scaleAt: 0, windowAt: 0, windowUtilization: 0, jobs: new Set(),
+        versions: new Map(), replication: new Map(), replicaReads: 0, staleReads: 0,
       }
       this.nodes.set(spec.id, state)
       if (spec.type === 'traffic') this.schedule(0, { type: 'arrival', node: spec.id })
       if (spec.type === 'cache') this.caches.push(state)
+      if (spec.type === 'replica') {
+        const group = this.replicas.get(spec.primary) ?? []
+        group.push(state)
+        this.replicas.set(spec.primary, group)
+      }
+      if (spec.type === 'app' && spec.autoscaling) {
+        this.schedule(spec.autoscaling.periodMs, { type: 'autoscale', node: spec.id })
+      }
     }
     for (const spec of this.scenario.edges) {
       const link: LinkState = {
         spec, hash: stableId(spec.id), partitioned: false, epoch: 0,
-        latencyMs: spec.latencyMs, loss: spec.loss, inFlight: 0,
+        latencyMs: spec.latencyMs, loss: spec.loss, inFlight: 0, transferred: 0, dropped: 0,
       }
       this.edges.set(spec.id, link)
       const list = this.downstream.get(spec.source) ?? []
@@ -162,7 +205,7 @@ export class Simulation {
   }
 
   checkpoint(): Checkpoint {
-    return { scenario: structuredClone(this.scenario), processed: this.eventCount, time: this.clock }
+    return { scenario: structuredClone(this.scenario), processed: this.eventCount, time: this.clock, state: this.status }
   }
 
   static restore(checkpoint: Checkpoint): Simulation {
@@ -180,12 +223,13 @@ export class Simulation {
       throw new Error('Checkpoint time conflicts with its event position')
     }
     result.clock = checkpoint.time
-    if (!next && result.clock === result.scenario.durationMs) result.status = 'finished'
+    if (checkpoint.state === 'finished' && !next && result.clock === result.scenario.durationMs) result.status = 'finished'
+    if (result.status !== checkpoint.state) throw new Error('Checkpoint state conflicts with its event position')
     return result
   }
 
   trace(id: string): Trace | undefined {
-    const trace = this.pending.get(id)?.trace ?? this.retained.get(id)
+    const trace = this.pending.get(id)?.trace ?? this.jobs.get(id)?.trace ?? this.retained.get(id)
     return trace && structuredClone(trace)
   }
 
@@ -194,19 +238,28 @@ export class Simulation {
     const traces: EngineView['traces'] = []
     if (includeTimeline) {
       for (const trace of this.retained.values()) {
-        const { id, kind, key, started, finished, outcome } = trace
-        traces.push({ id, kind, key, started, finished, outcome })
+        const { id, kind, key, started, finished, outcome, parent } = trace
+        traces.push({ id, kind, key, started, finished, outcome, parent })
       }
-      for (const request of this.pending.values()) {
-        const { id, kind, key, started, outcome } = request.trace
-        traces.push({ id, kind, key, started, outcome })
-        if (traces.length >= limits.traces + 100) break
+      for (const pending of [this.pending.values(), this.jobs.values()]) {
+        let count = 0
+        for (const request of pending) {
+          if (count++ >= 50) break
+          const { id, kind, key, started, outcome, parent } = request.trace
+          traces.push({ id, kind, key, started, outcome, parent })
+        }
       }
     }
     return {
       time: this.clock, processed: this.eventCount, state: this.status, metrics,
       components: Array.from(this.nodes.values(), node => this.componentMetrics(node)),
+      links: Array.from(this.edges.values(), link => ({
+        id: link.spec.id, active: link.inFlight, transferred: link.transferred, dropped: link.dropped,
+        partitioned: link.partitioned, latencyMs: link.latencyMs, loss: link.loss,
+      })),
       timeline: includeTimeline ? this.history.last(300) : [],
+      failureTimeline: includeTimeline ? [...this.faultHistory.last(limits.faults + 100),
+        ...this.failureHistory.last(300)].sort((a, b) => a.time - b.time) : [],
       traces,
     }
   }
@@ -243,6 +296,28 @@ export class Simulation {
         if (node.wakeAt !== this.clock) break
         node.wakeAt = undefined
         this.drain(node)
+        break
+      }
+      case 'autoscale': this.autoscale(this.nodes.get(event.node)!); break
+      case 'job-retry': {
+        const job = this.jobs.get(event.job)
+        if (job) this.dispatchJob(job)
+        break
+      }
+      case 'job-receive': {
+        const job = this.jobs.get(event.job)
+        if (job) this.receiveJob(job, this.edges.get(event.edge)!, event.epoch)
+        break
+      }
+      case 'job-complete': {
+        const job = this.jobs.get(event.job)
+        const worker = this.nodes.get(event.node)!
+        if (job?.attempt === event.attempt && worker.active.has(event.job)) this.completeJob(job, worker)
+        break
+      }
+      case 'replicate': {
+        const replica = this.nodes.get(event.node)!
+        if (!replica.offline) this.replicate(replica, event)
         break
       }
     }
@@ -288,8 +363,14 @@ export class Simulation {
     if (node.offline) return this.finish(request, 'offline', node.spec.id)
     switch (node.spec.type) {
       case 'balancer': this.forward(request, node); break
+      case 'gateway': this.rateLimit(request, node); break
+      case 'queue': this.enqueueJob(request, node); break
       case 'app':
       case 'database': this.admit(request, node); break
+      case 'replica':
+        if (request.trace.kind === 'write') this.finish(request, 'read-only', node.spec.id)
+        else this.admit(request, node)
+        break
       case 'cache':
         this.record('processing', node.spec.id, request, `Cache lookup: ${node.spec.lookupMs} ms`)
         request.location = node.spec.id
@@ -298,8 +379,119 @@ export class Simulation {
           type: 'complete', request: request.trace.id, node: node.spec.id,
         })
         break
-      case 'traffic': throw new Error('Traffic cannot receive requests')
+      case 'traffic':
+      case 'worker': throw new Error('This component cannot receive client requests directly')
     }
+  }
+
+  private rateLimit(request: Request, node: NodeState) {
+    const spec = node.spec
+    if (spec.type !== 'gateway') return
+    node.tokens = Math.min(spec.burst * 1_000, node.tokens + (this.clock - node.tokensAt) * spec.rate)
+    node.tokensAt = this.clock
+    if (node.tokens < 1_000) {
+      node.rejected++
+      this.finish(request, 'rate-limit', spec.id)
+      return
+    }
+    node.tokens -= 1_000
+    node.finished++
+    this.forward(request, node)
+  }
+
+  private enqueueJob(request: Request, broker: NodeState) {
+    if (broker.spec.type !== 'queue') return
+    if (broker.jobs.size >= broker.spec.backlog) {
+      broker.rejected++
+      this.finish(request, 'queue-full', broker.spec.id)
+      return
+    }
+    const id = `${request.trace.id}:job`
+    const job: Job = {
+      broker: broker.spec.id, attempt: 0, ordinal: request.ordinal, sourceHash: request.sourceHash,
+      trace: { id, parent: request.trace.id, kind: request.trace.kind, key: request.trace.key,
+        started: this.clock, outcome: 'pending', events: [] },
+    }
+    this.jobs.set(id, job)
+    broker.jobs.add(id)
+    broker.peakQueue = Math.max(broker.peakQueue, broker.jobs.size)
+    broker.finished++
+    this.jobsAccepted++
+    this.record('queued', broker.spec.id, job, `Accepted from ${request.trace.id}`)
+    this.record('processed', broker.spec.id, request, `Enqueued ${id}`)
+    this.finish(request, 'success', broker.spec.id, false)
+    this.dispatchJob(job)
+  }
+
+  private dispatchJob(job: Job) {
+    const broker = this.nodes.get(job.broker)!
+    const link = this.downstream.get(job.broker)![0]
+    job.attempt++
+    if (broker.offline) return this.failJobAttempt(job, 'offline', broker.spec.id)
+    if (link.partitioned) {
+      link.dropped++
+      return this.failJobAttempt(job, 'partition', link.spec.id)
+    }
+    const sample = (purpose: number) => randomUnit(this.scenario.seed, job.sourceHash, job.ordinal, link.hash, job.attempt, purpose)
+    if (sample(6) < link.loss) {
+      link.dropped++
+      return this.failJobAttempt(job, 'packet-loss', link.spec.id)
+    }
+    const jitter = Math.floor(sample(7) * (link.spec.jitterMs * 2 + 1)) - link.spec.jitterMs
+    const delay = Math.max(0, link.latencyMs + jitter)
+    link.transferred++
+    link.inFlight++
+    this.transit.set(job.trace.id, link)
+    this.record('transfer', link.spec.id, job, `Attempt ${job.attempt} · ${delay} ms`)
+    this.schedule(this.clock + delay, { type: 'job-receive', job: job.trace.id, edge: link.spec.id, epoch: link.epoch })
+  }
+
+  private receiveJob(job: Job, link: LinkState, epoch: number) {
+    if (this.transit.get(job.trace.id) !== link || link.epoch !== epoch) return
+    this.leaveLink(job.trace.id)
+    const worker = this.nodes.get(link.spec.target)!
+    if (worker.spec.type !== 'worker') return
+    worker.received++
+    if (worker.offline) return this.failJobAttempt(job, 'offline', worker.spec.id)
+    if (worker.active.size >= worker.spec.capacity) {
+      worker.rejected++
+      return this.failJobAttempt(job, 'queue-full', worker.spec.id)
+    }
+    this.account(worker)
+    worker.active.add(job.trace.id)
+    this.record('processing', worker.spec.id, job, `Attempt ${job.attempt} · ${worker.spec.serviceMs} ms`)
+    this.schedule(this.clock + worker.spec.serviceMs, {
+      type: 'job-complete', job: job.trace.id, node: worker.spec.id, attempt: job.attempt,
+    })
+  }
+
+  private completeJob(job: Job, worker: NodeState) {
+    this.account(worker)
+    worker.active.delete(job.trace.id)
+    worker.finished++
+    this.jobsCompleted++
+    this.settleJob(job, 'success', worker.spec.id)
+  }
+
+  private failJobAttempt(job: Job, failure: Failure, component: string) {
+    const broker = this.nodes.get(job.broker)!
+    if (broker.spec.type !== 'queue') return
+    if (job.attempt <= broker.spec.retries) {
+      this.record('queued', broker.spec.id, job, `Retry after ${failure} at ${component}`)
+      this.schedule(this.clock + broker.spec.retryMs, { type: 'job-retry', job: job.trace.id })
+      return
+    }
+    this.jobsFailed++
+    this.settleJob(job, failure, component)
+  }
+
+  private settleJob(job: Job, outcome: 'success' | Failure, component: string) {
+    this.jobs.delete(job.trace.id)
+    this.nodes.get(job.broker)!.jobs.delete(job.trace.id)
+    job.trace.outcome = outcome
+    job.trace.finished = this.clock
+    this.record(outcome === 'success' ? 'completed' : 'failed', component, job, `Background job · ${outcome}`)
+    this.retainTrace(job.trace)
   }
 
   private forward(request: Request, node: NodeState) {
@@ -307,9 +499,12 @@ export class Simulation {
     if (!links.length) return this.finish(request, 'success', node.spec.id)
     let selected = links[0]
     if (node.spec.type === 'balancer') {
-      const eligible = node.spec.healthAware
-        ? links.filter(link => !link.partitioned && !this.nodes.get(link.spec.target)!.offline)
-        : links
+      const { healthAware } = node.spec
+      const eligible = links.filter(link => {
+        const target = this.nodes.get(link.spec.target)!
+        return (request.trace.kind === 'read' || target.spec.type !== 'replica') &&
+          (!healthAware || (!link.partitioned && !target.offline))
+      })
       if (!eligible.length) return this.finish(request, 'unroutable', node.spec.id)
       switch (node.spec.strategy) {
         case 'round-robin':
@@ -324,8 +519,12 @@ export class Simulation {
       }
     }
     request.hops++
-    if (selected.partitioned) return this.finish(request, 'partition', selected.spec.id)
+    if (selected.partitioned) {
+      selected.dropped++
+      return this.finish(request, 'partition', selected.spec.id)
+    }
     if (this.sample(request, selected.hash, 4) < selected.loss) {
+      selected.dropped++
       return this.finish(request, 'packet-loss', selected.spec.id)
     }
     const jitter = Math.floor(this.sample(request, selected.hash, 5) * (selected.spec.jitterMs * 2 + 1))
@@ -333,6 +532,7 @@ export class Simulation {
     const delay = Math.max(0, selected.latencyMs + jitter)
     this.record('transfer', selected.spec.id, request, `${selected.spec.source} → ${selected.spec.target} · ${delay} ms`)
     selected.inFlight++
+    selected.transferred++
     request.location = selected.spec.id
     this.transit.set(request.trace.id, selected)
     this.schedule(this.clock + delay, {
@@ -360,7 +560,7 @@ export class Simulation {
   private capacity(node: NodeState) {
     const spec = node.spec
     return spec.type === 'app' ? spec.capacity * node.instances
-      : spec.type === 'database' ? spec.capacity : 0
+      : spec.type === 'database' || spec.type === 'replica' || spec.type === 'worker' ? spec.capacity : 0
   }
 
   private account(node: NodeState) {
@@ -371,9 +571,34 @@ export class Simulation {
     node.lastChanged = this.clock
   }
 
+  private autoscale(node: NodeState) {
+    if (node.spec.type !== 'app' || !node.spec.autoscaling) return
+    const { minimum, maximum, target, cooldownMs, periodMs } = node.spec.autoscaling
+    this.account(node)
+    const utilization = (node.utilizationMs - node.windowUtilization) / (this.clock - node.windowAt)
+    node.windowAt = this.clock
+    node.windowUtilization = node.utilizationMs
+    if (!node.offline && this.clock >= node.scaleAt) {
+      const change = utilization >= target ? 1 : utilization < target / 2 ? -1 : 0
+      const instances = Math.max(minimum, Math.min(maximum, node.instances + change))
+      if (instances !== node.instances) {
+        this.record('fault', node.spec.id, undefined, `Autoscaled to ${instances} · utilization ${Math.round(utilization * 100)}%`)
+        this.scale(node, instances, cooldownMs)
+      }
+    }
+    this.schedule(this.clock + periodMs, { type: 'autoscale', node: node.spec.id })
+  }
+
+  private scale(node: NodeState, instances: number, cooldownMs: number) {
+    this.account(node)
+    node.instances = instances
+    node.scaleAt = this.clock + cooldownMs
+    this.drain(node)
+  }
+
   private admit(request: Request, node: NodeState) {
     const spec = node.spec
-    if (spec.type !== 'app' && spec.type !== 'database') return
+    if (spec.type !== 'app' && spec.type !== 'database' && spec.type !== 'replica') return
     request.location = spec.id
     if (!node.queue.size && node.active.size < this.capacity(node) && node.nextStart <= this.clock) {
       this.start(request, node)
@@ -391,14 +616,14 @@ export class Simulation {
 
   private start(request: Request, node: NodeState) {
     const spec = node.spec
-    if (spec.type !== 'app' && spec.type !== 'database') return
+    if (spec.type !== 'app' && spec.type !== 'database' && spec.type !== 'replica') return
     this.account(node)
     node.active.add(request.trace.id)
     if (spec.type === 'database' && spec.maxRps) {
       node.nextStart = this.clock + Math.ceil(1_000 / spec.maxRps)
     }
     const delay = spec.type === 'app' ? spec.serviceMs
-      : request.trace.kind === 'read' ? spec.readMs : spec.writeMs
+      : spec.type === 'database' && request.trace.kind === 'write' ? spec.writeMs : spec.readMs
     this.record('processing', spec.id, request, `${delay} ms`)
     this.schedule(this.clock + delay, { type: 'complete', request: request.trace.id, node: spec.id })
   }
@@ -425,7 +650,8 @@ export class Simulation {
     this.account(node)
     node.active.delete(request.trace.id)
     node.finished++
-    this.record('processed', node.spec.id, request)
+    const replicationDetail = this.observeDataAccess(node, request)
+    this.record('processed', node.spec.id, request, replicationDetail)
     this.drain(node)
     if (node.spec.type === 'cache') {
       const key = request.trace.key
@@ -446,7 +672,50 @@ export class Simulation {
     this.forward(request, node)
   }
 
-  private finish(request: Request, outcome: 'success' | Failure, component: string) {
+  private observeDataAccess(node: NodeState, request: Request): string | undefined {
+    const key = request.trace.key
+    if (node.spec.type === 'database' && request.trace.kind === 'write') {
+      const replicas = this.replicas.get(node.spec.id)
+      if (!replicas?.length) return
+      const version = (node.versions.get(key) ?? 0) + 1
+      node.versions.set(key, version)
+      for (const replica of replicas) {
+        if (replica.spec.type !== 'replica') continue
+        replica.replication.set(key, { version, issued: this.clock })
+        if (!replica.offline) this.schedule(this.clock + replica.spec.lagMs, {
+          type: 'replicate', node: replica.spec.id, key, version,
+        })
+      }
+      return `Primary version ${version}`
+    }
+    if (node.spec.type === 'replica') {
+      const primary = this.nodes.get(node.spec.primary)!
+      const version = node.versions.get(key) ?? 0
+      const latest = primary.versions.get(key) ?? 0
+      node.replicaReads++
+      if (version < latest) {
+        node.staleReads++
+        request.fills.length = 0
+        return `Stale read: replica version ${version}, primary version ${latest}`
+      }
+      return `Replica version ${version}`
+    }
+  }
+
+  private replicate(replica: NodeState, event: Extract<Event, { type: 'replicate' }>) {
+    const previous = replica.versions.get(event.key) ?? 0
+    if (event.version <= previous) return
+    replica.versions.set(event.key, event.version)
+    if (replica.replication.get(event.key)?.version === event.version) replica.replication.delete(event.key)
+  }
+
+  private replicationLag(node: NodeState) {
+    let oldest = this.clock
+    for (const update of node.replication.values()) oldest = Math.min(oldest, update.issued)
+    return this.clock - oldest
+  }
+
+  private finish(request: Request, outcome: 'success' | Failure, component: string, dataAccess = true) {
     const { trace } = request
     if (!this.pending.delete(trace.id)) return
     this.leaveLink(trace.id)
@@ -464,13 +733,19 @@ export class Simulation {
       const duration = this.clock - trace.started
       this.latencies[duration]++
       this.latencyTotal += duration
-      if (trace.kind === 'read') this.fillCaches(request)
-      else this.invalidateKey(trace.key)
+      if (dataAccess) {
+        if (trace.kind === 'read') this.fillCaches(request)
+        else this.invalidateKey(trace.key)
+      }
     } else {
       this.failed++
       this.failures[outcome]++
     }
     this.record(outcome === 'success' ? 'completed' : 'failed', component, request, outcome)
+    this.retainTrace(trace)
+  }
+
+  private retainTrace(trace: Trace) {
     this.retained.set(trace.id, trace)
     if (this.retained.size > limits.traces) this.retained.delete(this.retained.keys().next().value!)
   }
@@ -506,20 +781,30 @@ export class Simulation {
         for (const id of [...node.active, ...node.queue]) {
           const request = this.pending.get(id)
           if (request) this.finish(request, 'offline', fault.target)
+          const job = this.jobs.get(id)
+          if (job) {
+            node.active.delete(id)
+            this.failJobAttempt(job, 'offline', fault.target)
+          }
         }
         break
       case 'up':
         if (node) {
+          const recovering = node.offline
           this.account(node)
           node.offline = false
+          if (recovering && node.spec.type === 'replica') {
+            for (const [key, pending] of node.replication) this.schedule(this.clock + node.spec.lagMs, {
+              type: 'replicate', node: node.spec.id, key, version: pending.version,
+            })
+          }
           this.drain(node)
         }
         break
       case 'scale':
         if (node) {
-          this.account(node)
-          node.instances = fault.value
-          this.drain(node)
+          const config = node.spec.type === 'app' ? node.spec.autoscaling : undefined
+          this.scale(node, fault.value, config?.cooldownMs ?? 0)
         }
         break
       case 'traffic':
@@ -531,8 +816,14 @@ export class Simulation {
           link.partitioned = true
           for (const [id, current] of this.transit) {
             if (current !== link) continue
+            link.dropped++
             const request = this.pending.get(id)
             if (request) this.finish(request, 'partition', fault.target)
+            const job = this.jobs.get(id)
+            if (job) {
+              this.leaveLink(id)
+              this.failJobAttempt(job, 'partition', fault.target)
+            }
           }
         }
         break
@@ -548,9 +839,11 @@ export class Simulation {
     }
   }
 
-  private record(stage: Stage, component: string, request?: Request, detail?: string) {
+  private record(stage: Stage, component: string, request?: { trace: Trace }, detail?: string) {
     const entry: TimelineEvent = { time: this.clock, stage, component, request: request?.trace.id, detail }
     this.history.push(entry)
+    if (stage === 'fault') this.faultHistory.push(entry)
+    if (stage === 'failed') this.failureHistory.push(entry)
     request?.trace.events.push(entry)
   }
 
@@ -560,12 +853,13 @@ export class Simulation {
     const utilization = this.clock
       ? (node.utilizationMs + (this.clock - node.lastChanged) * current) / this.clock : 0
     return {
-      id: node.spec.id, type: node.spec.type, active: node.active.size, queue: node.queue.size,
+      id: node.spec.id, type: node.spec.type, active: node.active.size, queue: node.queue.size + node.jobs.size,
       status: node.offline ? 'failed' : node.queue.size || (capacity > 0 && node.active.size >= capacity)
         ? 'overloaded' : 'healthy',
       peakQueue: node.peakQueue, capacity, utilization, instances: node.instances,
       received: node.received, rejected: node.rejected, finished: node.finished,
       hits: node.hits, misses: node.misses,
+      replicaReads: node.replicaReads, staleReads: node.staleReads, replicationLagMs: this.replicationLag(node),
     }
   }
 
@@ -588,16 +882,27 @@ export class Simulation {
       hits += cache.hits
       misses += cache.misses
     }
+    let replicaReads = 0
+    let staleReads = 0
+    let replicationLagMs = 0
+    for (const replicas of this.replicas.values()) for (const replica of replicas) {
+      replicaReads += replica.replicaReads
+      staleReads += replica.staleReads
+      replicationLagMs = Math.max(replicationLagMs, this.replicationLag(replica))
+    }
     return {
       arrived: this.arrived, succeeded: this.succeeded, failed: this.failed, pending: this.pending.size,
       timeouts: this.failures.timeout,
-      dropped: this.failures.partition + this.failures['packet-loss'] + this.failures['queue-full'],
+      dropped: this.failures.partition + this.failures['packet-loss'] + this.failures['queue-full'] + this.failures['rate-limit'],
       errorRate: resolved ? this.failed / resolved : 0,
       incomingRps: this.clock ? this.arrived * 1_000 / this.clock : 0,
       throughput: this.clock ? this.succeeded * 1_000 / this.clock : 0,
       averageMs: this.succeeded ? this.latencyTotal / this.succeeded : 0,
       p50Ms: this.percentiles[0], p95Ms: this.percentiles[1], p99Ms: this.percentiles[2],
       cacheHitRatio: hits + misses ? hits / (hits + misses) : 0,
+      jobsAccepted: this.jobsAccepted, jobsCompleted: this.jobsCompleted, jobsFailed: this.jobsFailed,
+      jobsPending: this.jobs.size,
+      replicaReads, staleReads, replicationLagMs,
       failures: { ...this.failures },
     }
   }

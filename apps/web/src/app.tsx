@@ -42,6 +42,7 @@ export function App() {
   const [trace, setTrace] = useState<Trace>()
   const [samples, setSamples] = useState<Sample[]>([])
   const [playing, setPlaying] = useState(false)
+  const [activeLinks, setActiveLinks] = useState<string[]>(quiet)
   const [speed, setSpeed] = useState(2)
   const [status, setStatus] = useState('Loading draft')
   const [ready, setReady] = useState(false)
@@ -54,6 +55,7 @@ export function App() {
   const [busy, setBusy] = useState(false)
   const worker = useRef<Worker>(null)
   const checkpoint = useRef<Checkpoint>(null)
+  const previousView = useRef<EngineView>(null)
   const [bookmark, setBookmark] = useState<Checkpoint>()
   const file = useRef<HTMLInputElement>(null)
   const idCounter = useRef(0)
@@ -70,6 +72,12 @@ export function App() {
     instance.onmessage = ({ data }: MessageEvent<WorkerUpdate>) => {
       switch (data.type) {
         case 'view':
+          {
+            const previous = new Map(previousView.current?.links.map(link => [link.id, link.transferred]))
+            previousView.current = data.view
+            setActiveLinks(data.view.links.filter(link => !link.partitioned &&
+              (link.active || link.transferred > (previous.get(link.id) ?? 0))).map(link => link.id))
+          }
           checkpoint.current = data.checkpoint
           setView(data.view)
           setPlaying(data.playing)
@@ -183,7 +191,10 @@ export function App() {
     if (scenario.nodes.length >= limits.nodes) { setNotice('Component limit reached.'); return }
     let id: string
     do { id = `${type}-${++idCounter.current}` } while ([...scenario.nodes, ...scenario.edges].some(item => item.id === id))
-    const newNode = component(type, id, position?.x ?? 150 + scenario.nodes.length * 43, position?.y ?? 360)
+    const created = component(type, id, position?.x ?? 150 + scenario.nodes.length * 43, position?.y ?? 360)
+    const newNode = created.type === 'replica'
+      ? { ...created, primary: scenario.nodes.find(node => node.type === 'database')?.id ?? created.primary }
+      : created
     edit(current => ({ ...current, nodes: [...current.nodes, newNode] }))
     select(id)
     if (!position) setFitKey(key => key + 1)
@@ -317,6 +328,7 @@ export function App() {
             <span>{scenario.nodes.length} components · {scenario.edges.length} links</span></div>
           <ReactFlowProvider><Canvas scenario={scenario} metrics={validation.data ? view?.components ?? emptyMetrics : emptyMetrics}
             selected={selected} playing={playing && Boolean(validation.data)} highlighted={highlighted} structuralKey={fitKey} select={select}
+            links={validation.data ? view?.links ?? [] : []} traffic={activeLinks}
             theme={theme} move={move} add={add} connect={connect} remove={remove} /></ReactFlowProvider>
           {validation.error && <details className="validation"><summary>Architecture needs attention</summary><pre>{validation.error}</pre></details>}
         </div>
@@ -336,6 +348,7 @@ export function App() {
           highlight={highlight} samples={samples} light={theme === 'light'} />
       </div>
       <Inspector scenario={scenario} node={node} edge={edge} metric={validation.data ? metric : undefined} update={update}
+        linkMetric={validation.data ? view?.links.find(link => link.id === selected) : undefined}
         remove={() => selected && remove([selected])} fault={() => openFault()} scale={() => openFault('scale')}
         cache={() => {
           const next = addCatalogCache(scenario)

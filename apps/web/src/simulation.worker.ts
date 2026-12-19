@@ -9,7 +9,6 @@ let generation = 0
 let speed = 1
 const frame = 125
 const send = (update: WorkerUpdate) => self.postMessage(update)
-let lastUpdate = 0
 
 function publish() {
   if (simulation) send({ type: 'view', view: simulation.snapshot(), playing: timer !== undefined,
@@ -24,6 +23,7 @@ function pause() {
 
 function play() {
   if (timer !== undefined || simulation?.state !== 'running') return
+  generation++
   timer = setInterval(() => {
     simulation?.advance(simulation.time + frame * speed, 6_000)
     if (simulation?.state !== 'running') pause()
@@ -99,10 +99,6 @@ self.onmessage = (message: MessageEvent<WorkerCommand>) => {
         break
     }
   } catch (error) {
-    const now = performance.now()
-    if (!lastUpdate || now - lastUpdate > 100) {
-      send({ type: 'error', message: error instanceof Error ? error.message : String(error) })
-      lastUpdate = now
-    }
+    send({ type: 'error', message: error instanceof Error ? error.message : String(error) })
   }
 }

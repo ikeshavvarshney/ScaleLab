@@ -1,6 +1,6 @@
 import { Activity, Crosshair, GitBranch, MousePointer2, Trash2, Zap } from 'lucide-react'
 import type { ArchitectureNode, Link, Scenario } from '@scalelab/schema'
-import type { ComponentMetrics } from '@scalelab/engine'
+import type { ComponentMetrics, LinkMetrics } from '@scalelab/engine'
 import { componentLibrary } from './canvas'
 import { Button, IconButton, percent } from './ui'
 
@@ -20,11 +20,12 @@ export function NumberField({ label, value, set, min, max, step = 1 }: {
 
 interface InspectorProps {
   scenario: Scenario; node?: ArchitectureNode; edge?: Link; metric?: ComponentMetrics;
+  linkMetric?: LinkMetrics;
   update: (patch: object) => void; remove: () => void;
   fault: () => void; scale: () => void; cache: () => void;
 }
 
-export function Inspector({ scenario, node, edge, metric, update, remove, fault, scale, cache }: InspectorProps) {
+export function Inspector({ scenario, node, edge, metric, linkMetric, update, remove, fault, scale, cache }: InspectorProps) {
   const item = node ? componentLibrary[node.type] : undefined
   const Icon = item?.icon ?? (edge ? GitBranch : MousePointer2)
   return <aside className="inspector pane">
@@ -60,28 +61,71 @@ export function Inspector({ scenario, node, edge, metric, update, remove, fault,
           <label className="checkbox"><input type="checkbox" checked={node.healthAware}
             onChange={event => update({ healthAware: event.target.checked })} /> Health-aware routing</label>
         </>}
-        {(node?.type === 'app' || node?.type === 'database') && <>
+        {node?.type === 'gateway' && <>
+          <NumberField label="Refill per second" value={node.rate} min={1} max={10_000} set={rate => update({ rate })} />
+          <NumberField label="Burst capacity" value={node.burst} min={1} max={10_000} set={burst => update({ burst })} />
+        </>}
+        {(node?.type === 'app' || node?.type === 'database' || node?.type === 'replica') && <>
           <NumberField label={node.type === 'app' ? 'Slots per instance' : 'Connections'} value={node.capacity} min={1} max={256} set={capacity => update({ capacity })} />
           <NumberField label="Queue capacity" value={node.queue} min={0} max={5000} set={queue => update({ queue })} />
         </>}
         {node?.type === 'app' && <>
           <NumberField label="Instances" value={node.instances} min={1} max={32} set={instances => update({ instances })} />
           <NumberField label="Processing (ms)" value={node.serviceMs} min={1} max={60_000} set={serviceMs => update({ serviceMs })} />
+          <label className="checkbox"><input type="checkbox" checked={Boolean(node.autoscaling)} onChange={event =>
+            update({ autoscaling: event.target.checked
+              ? { minimum: 1, maximum: Math.max(4, node.instances), target: 0.7, periodMs: 500, cooldownMs: 1000 }
+              : undefined })} /> Autoscaling</label>
+          {node.autoscaling && <>
+            <NumberField label="Minimum instances" value={node.autoscaling.minimum} min={1} max={node.instances}
+              set={minimum => update({ autoscaling: { ...node.autoscaling, minimum } })} />
+            <NumberField label="Maximum instances" value={node.autoscaling.maximum} min={node.instances} max={32}
+              set={maximum => update({ autoscaling: { ...node.autoscaling, maximum } })} />
+            <NumberField label="Target utilization" value={node.autoscaling.target} min={0.1} max={1} step={0.01}
+              set={target => update({ autoscaling: { ...node.autoscaling, target } })} />
+            <NumberField label="Sample period (ms)" value={node.autoscaling.periodMs} min={25} max={60_000}
+              set={periodMs => update({ autoscaling: { ...node.autoscaling, periodMs } })} />
+            <NumberField label="Cooldown (ms)" value={node.autoscaling.cooldownMs} min={0} max={60_000}
+              set={cooldownMs => update({ autoscaling: { ...node.autoscaling, cooldownMs } })} />
+          </>}
         </>}
         {node?.type === 'database' && <>
           <NumberField label="Read time (ms)" value={node.readMs} min={1} max={60_000} set={readMs => update({ readMs })} />
           <NumberField label="Write time (ms)" value={node.writeMs} min={1} max={60_000} set={writeMs => update({ writeMs })} />
           <NumberField label="Max starts/s (0 = unlimited)" value={node.maxRps} min={0} max={10_000} set={maxRps => update({ maxRps })} />
         </>}
+        {node?.type === 'replica' && <>
+          <label className="field"><span>Primary database</span><select value={node.primary} onChange={event => update({ primary: event.target.value })}>
+            {!scenario.nodes.some(item => item.id === node.primary && item.type === 'database') && <option value={node.primary}>Choose a primary</option>}
+            {scenario.nodes.filter(item => item.type === 'database').map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select></label>
+          <NumberField label="Read time (ms)" value={node.readMs} min={1} max={60_000} set={readMs => update({ readMs })} />
+          <NumberField label="Replication delay (ms)" value={node.lagMs} min={0} max={60_000} set={lagMs => update({ lagMs })} />
+        </>}
         {node?.type === 'cache' && <>
           <NumberField label="Maximum keys" value={node.entries} min={1} max={10_000} set={entries => update({ entries })} />
           <NumberField label="TTL (ms)" value={node.ttlMs} min={1} max={300_000} set={ttlMs => update({ ttlMs })} />
           <NumberField label="Lookup (ms)" value={node.lookupMs} min={1} max={60_000} set={lookupMs => update({ lookupMs })} />
         </>}
+        {node?.type === 'queue' && <>
+          <NumberField label="Outstanding job limit" value={node.backlog} min={1} max={5000} set={backlog => update({ backlog })} />
+          <NumberField label="Maximum retries" value={node.retries} min={0} max={8} set={retries => update({ retries })} />
+          <NumberField label="Retry delay (ms)" value={node.retryMs} min={1} max={60_000} set={retryMs => update({ retryMs })} />
+        </>}
+        {node?.type === 'worker' && <>
+          <NumberField label="Concurrent jobs" value={node.capacity} min={1} max={256} set={capacity => update({ capacity })} />
+          <NumberField label="Job processing (ms)" value={node.serviceMs} min={1} max={60_000} set={serviceMs => update({ serviceMs })} />
+        </>}
         {edge && <>
           <NumberField label="Latency (ms)" value={edge.latencyMs} min={0} max={60_000} set={latencyMs => update({ latencyMs })} />
           <NumberField label="Jitter (ms)" value={edge.jitterMs} min={0} max={60_000} set={jitterMs => update({ jitterMs })} />
           <NumberField label="Packet loss" value={edge.loss} min={0} max={1} step={0.01} set={loss => update({ loss })} />
+          {linkMetric && <dl className="details">
+            <div><dt>Link state</dt><dd>{linkMetric.partitioned ? 'Partitioned' : 'Connected'}</dd></div>
+            <div><dt>Active transfers</dt><dd>{linkMetric.active}</dd></div>
+            <div><dt>Transfers started</dt><dd>{linkMetric.transferred}</dd></div>
+            <div><dt>Link drops</dt><dd>{linkMetric.dropped}</dd></div>
+          </dl>}
         </>}
         {metric && <>
           <h3><Activity size={13} /> Component telemetry</h3>
@@ -90,8 +134,12 @@ export function Inspector({ scenario, node, edge, metric, update, remove, fault,
             <div><dt>Active / queued</dt><dd>{metric.active} / {metric.queue}</dd></div>
             <div><dt>Peak queue</dt><dd>{metric.peakQueue}</dd></div>
             <div><dt>Average utilization</dt><dd>{percent(metric.utilization)}</dd></div>
-            <div><dt>Queue rejections</dt><dd>{metric.rejected}</dd></div>
+            <div><dt>{node?.type === 'gateway' ? 'Rate-limit rejections' : 'Queue rejections'}</dt><dd>{metric.rejected}</dd></div>
             {node?.type === 'cache' && <div><dt>Cache hits / misses</dt><dd>{metric.hits} / {metric.misses}</dd></div>}
+            {node?.type === 'replica' && <>
+              <div><dt>Stale reads / reads</dt><dd>{metric.staleReads} / {metric.replicaReads}</dd></div>
+              <div><dt>Observed lag</dt><dd>{metric.replicationLagMs} ms</dd></div>
+            </>}
           </dl>
         </>}
         <div className="inspector-actions">

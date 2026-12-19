@@ -137,4 +137,4 @@ export function CompareDialog({ baseline, result, busy, pin, run, close }: {
   </Modal>
 }
 
-export const failureOptions: Failure[] = ['offline', 'partition', 'packet-loss', 'queue-full', 'timeout', 'unroutable']
+export const failureOptions: Failure[] = ['offline', 'partition', 'packet-loss', 'queue-full', 'timeout', 'unroutable', 'rate-limit', 'read-only']

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from 'react'
-import { Activity, AlertTriangle, BarChart3, ListTree, Radio, Timer, Zap } from 'lucide-react'
+import { Activity, AlertTriangle, BarChart3, ListTree, Radio, Terminal, Timer, Zap } from 'lucide-react'
 import { findings } from '@scalelab/engine'
 import type { EngineView, Trace } from '@scalelab/engine'
 import type { Scenario } from '@scalelab/schema'
@@ -34,13 +34,13 @@ export function Observability({ scenario, view, trace, getTrace, seek, highlight
   const [query, setQuery] = useState('')
   const events = view?.timeline.slice().reverse() ?? []
   const reports = view ? findings(view) : []
-  const timelineEntries = events.filter(event => tab !== 'Failures' || event.stage === 'fault' || event.stage === 'failed')
+  const timelineEntries = tab === 'Failures' ? view?.failureTimeline.slice().reverse() ?? [] : events
   return <section className="observability" aria-label="Simulation observability">
     <div className="observation-tabs" role="tablist" aria-label="Telemetry views">
       {[
         { label: 'Timeline', icon: Activity }, { label: 'Traces', icon: ListTree },
         { label: 'Charts', icon: BarChart3 }, { label: 'Failures', icon: Zap },
-        { label: 'Bottlenecks', icon: AlertTriangle },
+        { label: 'Bottlenecks', icon: AlertTriangle }, { label: 'Diagnostics', icon: Terminal },
       ].map(item => <button key={item.label} type="button" role="tab" aria-selected={tab === item.label}
         onClick={() => setTab(item.label)}><item.icon size={14} />{item.label}</button>)}
       <span className="event-count">{integer.format(view?.processed ?? 0)} events</span>
@@ -70,6 +70,7 @@ export function Observability({ scenario, view, trace, getTrace, seek, highlight
         </div>
         {trace ? <div className="trace-detail">
           <div className="trace-heading"><strong>{trace.id}</strong> <span>{trace.kind} · key {trace.key} · {trace.outcome}</span>
+            {trace.parent && <button className="text-button" onClick={() => getTrace(trace.parent!)}>Parent request</button>}
             {trace.finished !== undefined && <span>{milliseconds(trace.finished - trace.started)}</span>}
             <Button onClick={() => highlight([...new Set(trace.events.map(event => event.component))])}>Highlight path</Button></div>
           <ol>{trace.events.map((event, index) => <li key={index}>
@@ -88,6 +89,21 @@ export function Observability({ scenario, view, trace, getTrace, seek, highlight
           <p className="mono">{report.evidence}</p><p>{report.recommendation}</p></article>)}
       </div> : <div className="empty"><AlertTriangle size={22} /><strong>{view?.processed ? 'No bottlenecks detected' : 'No component measurements yet'}</strong>
         <span>Queue pressure and utilization appear as the system runs.</span></div>)}
+      {tab === 'Diagnostics' && <div className="diagnostics">
+        {[
+          ['Arrived', view?.metrics.arrived], ['Succeeded', view?.metrics.succeeded],
+          ['Failed', view?.metrics.failed], ['Pending', view?.metrics.pending],
+          ['Dropped', view?.metrics.dropped], ['Timed out', view?.metrics.timeouts],
+          ['Average latency', view && milliseconds(view.metrics.averageMs)],
+          ['P50 latency', view && milliseconds(view.metrics.p50Ms)],
+          ['P99 latency', view && milliseconds(view.metrics.p99Ms)],
+          ['Cache hit ratio', view && percent(view.metrics.cacheHitRatio)],
+          ['Jobs accepted', view?.metrics.jobsAccepted], ['Jobs completed', view?.metrics.jobsCompleted],
+          ['Jobs failed', view?.metrics.jobsFailed], ['Jobs pending', view?.metrics.jobsPending],
+          ['Replica reads', view?.metrics.replicaReads], ['Stale reads', view?.metrics.staleReads],
+          ['Replication lag', view && milliseconds(view.metrics.replicationLagMs)],
+        ].map(([label, value]) => <div key={label}><span>{label}</span><strong>{typeof value === 'number' ? integer.format(value) : value ?? '—'}</strong></div>)}
+      </div>}
     </div>
   </section>
 }

@@ -18,6 +18,13 @@ const service = {
   capacity: integer(1, 256),
   queue: integer(0, 5_000),
 }
+const autoscaling = z.object({
+  minimum: integer(1, 32),
+  maximum: integer(1, 32),
+  target: z.number().min(0.1).max(1),
+  periodMs: integer(25, 60_000),
+  cooldownMs: integer(0, 60_000),
+}).strict()
 export const nodeSchema = z.discriminatedUnion('type', [
   base.extend({ type: z.literal('traffic'), rate: integer(1, limits.rate),
     pattern: z.enum(['constant', 'burst', 'ramp']), readRatio: probability,
@@ -25,12 +32,20 @@ export const nodeSchema = z.discriminatedUnion('type', [
   base.extend({ type: z.literal('balancer'),
     strategy: z.enum(['round-robin', 'least-connections', 'random']),
     healthAware: z.boolean() }).strict(),
+  base.extend({ type: z.literal('gateway'), rate: integer(1, limits.rate),
+    burst: integer(1, limits.rate) }).strict(),
   base.extend({ type: z.literal('app'), ...service, serviceMs: integer(1, 60_000),
-    instances: integer(1, 32) }).strict(),
+    instances: integer(1, 32), autoscaling: autoscaling.optional() }).strict(),
   base.extend({ type: z.literal('database'), ...service, readMs: integer(1, 60_000),
     writeMs: integer(1, 60_000), maxRps: integer(0, limits.rate) }).strict(),
+  base.extend({ type: z.literal('replica'), ...service, primary: identifier,
+    readMs: integer(1, 60_000), lagMs: integer(0, 60_000) }).strict(),
   base.extend({ type: z.literal('cache'), entries: integer(1, 10_000),
     ttlMs: integer(1, limits.durationMs), lookupMs: integer(1, 60_000) }).strict(),
+  base.extend({ type: z.literal('queue'), backlog: integer(1, 5_000),
+    retries: integer(0, 8), retryMs: integer(1, 60_000) }).strict(),
+  base.extend({ type: z.literal('worker'), capacity: integer(1, 256),
+    serviceMs: integer(1, 60_000) }).strict(),
 ])
 export type ArchitectureNode = z.infer<typeof nodeSchema>
 
@@ -84,8 +99,11 @@ export const scenarioSchema = z.object({
     const source = nodes.get(edge.source)
     const target = nodes.get(edge.target)
     if (!source || !target) return issue(['edges', index], 'Link endpoints must exist')
-    if (source.type === 'database' || target.type === 'traffic') {
-      issue(['edges', index], 'Databases terminate paths and traffic generators start them')
+    if (source.type === 'database' || source.type === 'replica' || source.type === 'worker' || target.type === 'traffic') {
+      issue(['edges', index], 'Databases and workers terminate paths and traffic generators start them')
+    }
+    if ((source.type === 'queue') !== (target.type === 'worker')) {
+      issue(['edges', index], 'Message queues connect directly to a background worker, and only queues feed workers')
     }
     const targets = connections.get(edge.source) ?? []
     if (targets.includes(edge.target)) issue(['edges', index], 'A connection already exists between these components')
@@ -108,11 +126,18 @@ export const scenarioSchema = z.object({
   for (const node of scenario.nodes) {
     if (!visited.has(node.id)) issue(['nodes'], `${node.name} is disconnected from traffic`)
     const outgoing = connections.get(node.id)?.length ?? 0
-    if (['traffic', 'balancer', 'cache'].includes(node.type) && outgoing === 0) {
+    if (['traffic', 'balancer', 'cache', 'gateway', 'queue'].includes(node.type) && outgoing === 0) {
       issue(['edges'], `${node.name} needs a downstream connection`)
     }
     if (outgoing > 1 && !['balancer'].includes(node.type)) {
       issue(['edges'], `${node.name} can have only one downstream connection. Add a load balancer to branch`)
+    }
+    if (node.type === 'app' && node.autoscaling &&
+        (node.autoscaling.minimum > node.instances || node.autoscaling.maximum < node.instances)) {
+      issue(['nodes', scenario.nodes.indexOf(node), 'autoscaling'], 'Initial instances must lie within the autoscaling bounds')
+    }
+    if (node.type === 'replica' && nodes.get(node.primary)?.type !== 'database') {
+      issue(['nodes', scenario.nodes.indexOf(node), 'primary'], 'A replica needs an existing primary database')
     }
   }
   scenario.faults.forEach((fault, index) => {

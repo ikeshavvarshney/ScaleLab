@@ -26,9 +26,11 @@ export function findings(view: EngineView) {
     return [{
       id: node.id,
       severity: node.rejected > 0 || node.utilization >= 0.9 ? 'critical' : 'warning',
-      evidence: `${Math.round(node.utilization * 100)}% average utilization · peak queue ${node.peakQueue} · ${node.rejected} queue rejections`,
+      evidence: node.type === 'gateway' ? `${node.rejected} rate-limit rejections`
+        : `${Math.round(node.utilization * 100)}% average utilization · peak queue ${node.peakQueue} · ${node.rejected} queue rejections`,
       recommendation: node.type === 'database'
         ? 'Check the connection and rate limits. Try caching repeated reads before increasing database capacity.'
+        : node.type === 'gateway' ? 'Check whether the downstream services can handle a higher refill rate or burst limit.'
         : 'Increase service capacity or distribute the load, then rerun the same workload.',
     }]
   }).sort((a, b) => Number(b.severity === 'critical') - Number(a.severity === 'critical'))

@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Background, BackgroundVariant, Controls, Handle, MiniMap, Position, ReactFlow, useReactFlow, useNodesState } from '@xyflow/react'
 import type { Connection, Edge, Node, NodeProps } from '@xyflow/react'
-import { Activity, ArrowRightLeft, Database, Server, Zap } from 'lucide-react'
-import type { ComponentMetrics } from '@scalelab/engine'
+import { Activity, ArrowRightLeft, Database, DatabaseBackup, Layers2, Server, ShieldCheck, Workflow, Zap } from 'lucide-react'
+import type { ComponentMetrics, LinkMetrics } from '@scalelab/engine'
 import type { ArchitectureNode, Link, Scenario } from '@scalelab/schema'
 import { percent } from './ui'
 
 export const componentLibrary = {
   traffic: { label: 'Traffic generator', icon: Activity, color: 'cyan' },
   balancer: { label: 'Load balancer', icon: ArrowRightLeft, color: 'violet' },
+  gateway: { label: 'API gateway', icon: ShieldCheck, color: 'violet' },
   app: { label: 'Application server', icon: Server, color: 'blue' },
   database: { label: 'Database', icon: Database, color: 'amber' },
+  replica: { label: 'Read replica', icon: DatabaseBackup, color: 'amber' },
   cache: { label: 'Cache', icon: Zap, color: 'green' },
+  queue: { label: 'Message queue', icon: Layers2, color: 'amber' },
+  worker: { label: 'Background worker', icon: Workflow, color: 'blue' },
 } satisfies Record<ArchitectureNode['type'], { label: string; icon: typeof Activity; color: string }>
 
 type CanvasNode = Node<{ spec: ArchitectureNode; metric?: ComponentMetrics; emphasized: boolean }, 'infra'>
@@ -24,14 +28,18 @@ function ArchitectureCard({ data, selected }: NodeProps<CanvasNode>) {
   const value = spec.type === 'traffic' ? `${spec.rate} req/s`
     : spec.type === 'app' ? `${metric?.instances ?? spec.instances} instance${(metric?.instances ?? spec.instances) === 1 ? '' : 's'}`
     : spec.type === 'database' ? `${spec.capacity} connections`
-    : spec.type === 'cache' ? `${spec.entries} keys` : spec.strategy.replaceAll('-', ' ')
+    : spec.type === 'replica' ? `${spec.lagMs} ms replication`
+    : spec.type === 'gateway' ? `${spec.rate} req/s limit`
+    : spec.type === 'cache' ? `${spec.entries} keys`
+    : spec.type === 'queue' ? `${spec.backlog} job slots`
+    : spec.type === 'worker' ? `${spec.capacity} work slots` : spec.strategy.replaceAll('-', ' ')
   return <article className={`architecture-card ${selected ? 'selected' : ''} ${emphasized ? 'emphasized' : ''}`}>
     {spec.type !== 'traffic' && <Handle type="target" position={Position.Left} />}
     <div className="node-top"><span className={`component-icon ${item.color}`}><Icon size={16} /></span>
       <span title={label} className={`status-dot ${label}`} /></div>
     <strong>{spec.name}</strong>
     <div className="node-meta"><span>{value}</span>{Boolean(metric?.capacity) && <span>{percent(metric!.utilization)}</span>}</div>
-    {spec.type !== 'database' && <Handle type="source" position={Position.Right} />}
+    {spec.type !== 'database' && spec.type !== 'replica' && spec.type !== 'worker' && <Handle type="source" position={Position.Right} />}
   </article>
 }
 
@@ -39,6 +47,7 @@ const nodeTypes = { infra: ArchitectureCard }
 
 interface CanvasProps {
   scenario: Scenario; metrics: ComponentMetrics[]; selected?: string; playing: boolean; highlighted: string[];
+  links: LinkMetrics[]; traffic: string[];
   structuralKey: number; select: (id?: string) => void; move: (id: string, x: number, y: number) => void;
   add: (type: ArchitectureNode['type'], position: { x: number; y: number }) => void;
   connect: (source: string, target: string) => void; remove: (ids: string[]) => void;
@@ -46,7 +55,7 @@ interface CanvasProps {
 }
 
 export function Canvas(props: CanvasProps) {
-  const { scenario, metrics, selected, playing, highlighted, structuralKey, select, move, add, connect, remove, theme } = props
+  const { scenario, metrics, selected, playing, highlighted, links, traffic, structuralKey, select, move, add, connect, remove, theme } = props
   const flow = useReactFlow<CanvasNode, Edge>()
   const [minimap, setMinimap] = useState(true)
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>([])
@@ -69,9 +78,12 @@ export function Canvas(props: CanvasProps) {
   const makeEdge = useCallback((edge: Link): Edge => ({
     id: edge.id, source: edge.source, target: edge.target,
     selected: selected === edge.id,
-    animated: playing && edge.loss < 1,
-    className: highlighted.some(id => id === edge.source || id === edge.target || id === edge.id) ? 'highlight-link' : '',
-  }), [highlighted, playing, selected])
+    animated: playing && traffic.includes(edge.id),
+    className: [
+      links.find(link => link.id === edge.id)?.partitioned ? 'partition-link' : '',
+      highlighted.some(id => id === edge.source || id === edge.target || id === edge.id) ? 'highlight-link' : '',
+    ].join(' '),
+  }), [highlighted, links, playing, selected, traffic])
   const edges = useMemo(() => scenario.edges.map(makeEdge), [scenario.edges, makeEdge])
   const onConnect = (connection: Connection) => connect(connection.source, connection.target)
 

@@ -5,11 +5,11 @@ import type { ArchitectureNode, Scenario } from '@scalelab/schema'
 import { component, example, exampleNames, link } from '../scenarios/catalog'
 
 const makeLink = (source: string, target: string, latencyMs = 0) => ({ ...link(source, target), latencyMs, jitterMs: 0 })
-const traffic = (rate: number, timeoutMs = 200): ArchitectureNode => ({
+const traffic = (rate: number, timeoutMs = 200): Extract<ArchitectureNode, { type: 'traffic' }> => ({
   ...component('traffic', 't'), type: 'traffic', rate, timeoutMs, keySpace: 1,
   readRatio: 1, pattern: 'constant',
 })
-const app = (id: string, serviceMs: number, queue = 1): ArchitectureNode => ({
+const app = (id: string, serviceMs: number, queue = 1): Extract<ArchitectureNode, { type: 'app' }> => ({
   ...component('app', id), type: 'app', serviceMs, queue, instances: 1, capacity: 1,
 })
 const minimal = (nodes: ArchitectureNode[], edges: Scenario['edges'], durationMs = 100): Scenario => ({
@@ -136,6 +136,26 @@ describe('routing and component state', () => {
     expect(simulation.snapshot().components[1].instances).toBe(2)
   })
 
+  it('scales under sustained utilization with a cooldown and bounded instances', () => {
+    const scenario = { ...single(100, 50, 25), durationMs: 350 }
+    scenario.nodes[1] = { ...app('a', 50, 25), type: 'app', autoscaling: {
+      minimum: 1, maximum: 3, target: 0.8, periodMs: 25, cooldownMs: 75,
+    } }
+    const result = detail(scenario).snapshot()
+    const decisions = result.failureTimeline.filter(event => event.detail?.startsWith('Autoscaled'))
+    expect(decisions.map(decision => decision.time)).toEqual([25, 100])
+    expect(result.components[1].instances).toBe(3)
+  })
+
+  it('refills gateway tokens by virtual time, including simultaneous requests', () => {
+    const gateway: ArchitectureNode = { ...component('gateway', 'g'), type: 'gateway', rate: 100, burst: 1 }
+    const scenario = minimal([traffic(200), gateway, app('a', 1)], [makeLink('t', 'g'), makeLink('g', 'a')])
+    const result = runScenario(scenario)
+    expect(result.metrics).toMatchObject({ arrived: 20, succeeded: 10, failed: 10, dropped: 10 })
+    expect(result.metrics.failures['rate-limit']).toBe(10)
+    expect(result.components[1]).toMatchObject({ received: 20, rejected: 10, finished: 10 })
+  })
+
   it('enforces the database start rate independently from connection capacity', () => {
     const spec: ArchitectureNode = { ...component('database', 'd'), type: 'database',
       capacity: 2, queue: 50, readMs: 1, writeMs: 3, maxRps: 50 }
@@ -178,6 +198,54 @@ describe('cache', () => {
     }
     expect(evictions).toBeGreaterThan(0)
     expect(invalidated).toBeGreaterThan(0)
+  })
+})
+
+describe('asynchronous infrastructure', () => {
+  it('acknowledges enqueue before completion and keeps broker backlog bounded', () => {
+    const broker: ArchitectureNode = { ...component('queue', 'q'), type: 'queue', backlog: 1, retries: 0, retryMs: 5 }
+    const worker: ArchitectureNode = { ...component('worker', 'w'), type: 'worker', capacity: 1, serviceMs: 25 }
+    const scenario = minimal([traffic(100), broker, worker], [makeLink('t', 'q'), makeLink('q', 'w')], 60)
+    const simulation = detail(scenario)
+    const metrics = simulation.snapshot().metrics
+    expect(metrics).toMatchObject({ arrived: 6, succeeded: 2, failed: 4, pending: 0,
+      jobsAccepted: 2, jobsCompleted: 2, jobsFailed: 0, jobsPending: 0 })
+    expect(simulation.trace('t:1')).toMatchObject({ outcome: 'success', finished: 0 })
+    expect(simulation.trace('t:1:job')).toMatchObject({ parent: 't:1', outcome: 'success', finished: 25 })
+  })
+
+  it('retries an interrupted job and ignores the old completion', () => {
+    const broker: ArchitectureNode = { ...component('queue', 'q'), type: 'queue', backlog: 10, retries: 2, retryMs: 10 }
+    const worker: ArchitectureNode = { ...component('worker', 'w'), type: 'worker', capacity: 1, serviceMs: 25 }
+    const scenario = minimal([traffic(20), broker, worker], [makeLink('t', 'q'), makeLink('q', 'w')], 100)
+    scenario.faults = [{ kind: 'down', target: 'w', atMs: 50 }, { kind: 'up', target: 'w', atMs: 56 }]
+    const simulation = detail(scenario)
+    expect(simulation.trace('t:1:job')).toMatchObject({ outcome: 'success', finished: 85 })
+    expect(simulation.trace('t:1:job')?.events.filter(event => event.stage === 'completed')).toHaveLength(1)
+    const { jobsAccepted, jobsPending, jobsCompleted, jobsFailed } = simulation.snapshot().metrics
+    expect(jobsAccepted).toBe(jobsPending + jobsCompleted + jobsFailed)
+    expect(jobsCompleted).toBe(1)
+  })
+
+  it('counts stale replica reads and restores monotonic versions after recovery', () => {
+    const reads = { ...traffic(100), id: 'reads' }
+    const writes = { ...traffic(20), id: 'writes', readRatio: 0 } as ArchitectureNode
+    const primary: ArchitectureNode = { ...component('database', 'd'), type: 'database', readMs: 1, writeMs: 1,
+      capacity: 1, queue: 3, maxRps: 0 }
+    const replica: ArchitectureNode = { ...component('replica', 'r'), type: 'replica', primary: 'd',
+      readMs: 1, lagMs: 25, capacity: 1, queue: 3 }
+    const scenario = minimal([reads, writes, primary, replica], [makeLink('reads', 'r'), makeLink('writes', 'd')], 200)
+    scenario.faults = [{ kind: 'down', target: 'r', atMs: 100 }, { kind: 'up', target: 'r', atMs: 120 }]
+    const simulation = detail(scenario)
+    expect(simulation.trace('reads:7')?.events).toContainEqual(expect.objectContaining({
+      stage: 'processed', detail: 'Stale read: replica version 0, primary version 1',
+    }))
+    expect(simulation.trace('reads:9')?.events).toContainEqual(expect.objectContaining({
+      stage: 'processed', detail: 'Replica version 1',
+    }))
+    expect(simulation.snapshot().metrics.replicaReads).toBe(18)
+    expect(simulation.snapshot().metrics.staleReads).toBeGreaterThan(0)
+    expect(simulation.snapshot().metrics.replicationLagMs).toBeGreaterThan(0)
   })
 })
 
