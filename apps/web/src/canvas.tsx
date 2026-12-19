@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { Dispatch, SetStateAction } from 'react'
 import {
   Background,
   BackgroundVariant,
@@ -10,7 +11,7 @@ import {
   useReactFlow,
   useNodesState,
 } from '@xyflow/react'
-import type { Connection, Edge, Node, NodeProps } from '@xyflow/react'
+import type { Connection, Edge, EdgeChange, Node, NodeChange, NodeProps } from '@xyflow/react'
 import {
   Activity,
   ArrowRightLeft,
@@ -95,7 +96,7 @@ interface CanvasProps {
   links: LinkMetrics[]
   traffic: string[]
   structuralKey: number
-  select: (id?: string) => void
+  select: Dispatch<SetStateAction<string | undefined>>
   move: (id: string, x: number, y: number) => void
   add: (type: ArchitectureNode['type'], position: { x: number; y: number }) => void
   connect: (source: string, target: string) => void
@@ -160,6 +161,23 @@ export function Canvas(props: CanvasProps) {
   )
   const edges = useMemo(() => scenario.edges.map(makeEdge), [scenario.edges, makeEdge])
   const onConnect = (connection: Connection) => connect(connection.source, connection.target)
+  const changeSelection = (id: string, selected: boolean) => {
+    select((current) => (selected ? id : current === id ? undefined : current))
+  }
+  const changeNodes = (changes: NodeChange<CanvasNode>[]) => {
+    onNodesChange(changes)
+    for (const change of changes) {
+      if (change.type === 'select') changeSelection(change.id, change.selected)
+      if (change.type === 'position' && change.position && !change.dragging) {
+        move(change.id, change.position.x, change.position.y)
+      }
+    }
+  }
+  const changeEdges = (changes: EdgeChange<Edge>[]) => {
+    for (const change of changes) {
+      if (change.type === 'select') changeSelection(change.id, change.selected)
+    }
+  }
 
   return (
     <ReactFlow
@@ -169,12 +187,14 @@ export function Canvas(props: CanvasProps) {
       colorMode={theme}
       minZoom={0.2}
       maxZoom={2.4}
-      onNodesChange={onNodesChange}
+      onNodesChange={changeNodes}
+      onEdgesChange={changeEdges}
       onConnect={onConnect}
       onNodeClick={(_, node) => select(node.id)}
       onEdgeClick={(_, edge) => select(edge.id)}
-      onPaneClick={() => select()}
-      onNodeDragStop={(_, node) => move(node.id, node.position.x, node.position.y)}
+      onPaneClick={() => select(undefined)}
+      panActivationKeyCode={null}
+      multiSelectionKeyCode={null}
       onDelete={({ nodes, edges }) => remove([...nodes, ...edges].map((item) => item.id))}
       onDragOver={(event) => {
         event.preventDefault()

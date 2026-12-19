@@ -536,9 +536,7 @@ export function Inspector({
             )}
             <div className="inspector-actions">
               {node?.type === 'app' && <Button onClick={scale}>Schedule scaling</Button>}
-              {node?.type === 'database' && !scenario.nodes.some((item) => item.id === 'catalog-cache') && (
-                <Button onClick={cache}>Insert catalog cache</Button>
-              )}
+              {node?.type === 'database' && <Button onClick={cache}>Insert catalog cache</Button>}
               <Button onClick={fault}>
                 <Zap size={14} /> {node?.type === 'traffic' ? 'Schedule traffic change' : 'Schedule fault'}
               </Button>

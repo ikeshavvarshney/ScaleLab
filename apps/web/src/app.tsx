@@ -210,7 +210,12 @@ export function App() {
     }
     setTrace(undefined)
     setBookmark(undefined)
+    setComparison(undefined)
   }, [validation, send])
+
+  useEffect(() => {
+    setMinimized(undefined)
+  }, [scenario])
 
   useEffect(() => {
     if (!ready || !storage.current) return
@@ -255,13 +260,10 @@ export function App() {
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (
-        dialog ||
-        (event.target instanceof HTMLElement &&
-          event.target.closest('input,textarea,select,button,[contenteditable]'))
-      )
+      const target = event.target instanceof HTMLElement ? event.target : undefined
+      if (dialog || event.defaultPrevented || target?.closest('input,textarea,select,[contenteditable]'))
         return
-      if (event.code === 'Space') {
+      if (event.code === 'Space' && !target?.closest('button')) {
         event.preventDefault()
         run()
       }
@@ -287,6 +289,17 @@ export function App() {
     loadedSignature.current = null
     open(value)
     select(value.nodes.find((node) => node.type === 'traffic')?.id)
+    setHighlighted(quiet)
+    setFitKey((key) => key + 1)
+  }
+  const applyJson = (value: Scenario) => {
+    edit((current) => (JSON.stringify(current) === JSON.stringify(value) ? current : value))
+    if (
+      !value.nodes.some((node) => node.id === selected) &&
+      !value.edges.some((edge) => edge.id === selected)
+    ) {
+      select(value.nodes.find((node) => node.type === 'traffic')?.id)
+    }
     setHighlighted(quiet)
     setFitKey((key) => key + 1)
   }
@@ -344,19 +357,18 @@ export function App() {
     edit((current) => ({ ...current, edges: [...current.edges, link(source, target, id)] }))
     select(id)
   }
-  const move = (id: string, x: number, y: number) =>
-    edit((current) => ({
-      ...current,
-      nodes: current.nodes.map((item) =>
-        item.id === id
-          ? {
-              ...item,
-              x: Math.round(Math.max(-50_000, Math.min(50_000, x))),
-              y: Math.round(Math.max(-50_000, Math.min(50_000, y))),
-            }
-          : item,
-      ),
-    }))
+  const move = (id: string, x: number, y: number) => {
+    const nextX = Math.round(Math.max(-50_000, Math.min(50_000, x)))
+    const nextY = Math.round(Math.max(-50_000, Math.min(50_000, y)))
+    edit((current) => {
+      const node = current.nodes.find((item) => item.id === id)
+      if (!node || (node.x === nextX && node.y === nextY)) return current
+      return {
+        ...current,
+        nodes: current.nodes.map((item) => (item.id === id ? { ...item, x: nextX, y: nextY } : item)),
+      }
+    })
+  }
   const update = (patch: object) =>
     edit((current) => ({
       ...current,
@@ -376,6 +388,7 @@ export function App() {
   }
   const analyze = (command: Extract<WorkerCommand, { type: 'compare' | 'minimize' }>) => {
     analysisWorker.current?.terminate()
+    if (command.type === 'compare') setComparison(undefined)
     setBusy(true)
     setAnalysisError('')
     const instance = new Worker(new URL('./simulation.worker.ts', import.meta.url), { type: 'module' })
@@ -806,12 +819,14 @@ export function App() {
           fault={() => openFault()}
           scale={() => openFault('scale')}
           cache={() => {
-            const next = addCatalogCache(scenario)
+            const next = addCatalogCache(scenario, selected)
             if (next === scenario)
-              setNotice('This architecture needs a direct service-to-database path to insert the cache.')
+              setNotice(
+                'No uncached service-to-database path is available, or the graph is at its size limit.',
+              )
             else {
               edit(() => next)
-              select('catalog-cache')
+              select(next.nodes.at(-1)?.id)
               setFitKey((key) => key + 1)
             }
           }}
@@ -890,7 +905,7 @@ export function App() {
             </Modal>
           }
         >
-          <JsonDialog scenario={scenario} close={close} open={openProject} />
+          <JsonDialog scenario={scenario} close={close} open={applyJson} />
         </Suspense>
       )}
       {dialog === 'compare' && (
@@ -902,7 +917,7 @@ export function App() {
           close={close}
           pin={() => {
             if (!validation.data) {
-              setNotice(validation.error)
+              setAnalysisError(validation.error)
               return
             }
             setBaseline(validation.data)

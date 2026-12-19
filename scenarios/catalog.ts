@@ -1,4 +1,5 @@
 import type { ArchitectureNode, Link, Scenario } from '../packages/schema/src/index'
+import { limits } from '../packages/schema/src/index'
 
 export function component<T extends ArchitectureNode['type']>(
   type: T,
@@ -119,27 +120,40 @@ const basic: Scenario = {
   invariants: [{ metric: 'failed', operator: '==', value: 0 }],
 }
 
-export function addCatalogCache(scenario: Scenario): Scenario {
-  const database = scenario.nodes.find((node) => node.type === 'database')
-  if (!database || scenario.nodes.some((node) => node.id === 'catalog-cache')) return scenario
-  const incoming = scenario.edges.filter((edge) => edge.target === database.id)
+export function addCatalogCache(scenario: Scenario, databaseId?: string): Scenario {
+  const database = scenario.nodes.find(
+    (node) => node.type === 'database' && (databaseId === undefined || node.id === databaseId),
+  )
+  if (!database || scenario.nodes.length >= limits.nodes || scenario.edges.length >= limits.edges)
+    return scenario
+  const incoming = scenario.edges.filter(
+    (edge) =>
+      edge.target === database.id && scenario.nodes.find((node) => node.id === edge.source)?.type !== 'cache',
+  )
   if (
     !incoming.length ||
     incoming.some((edge) => scenario.nodes.find((node) => node.id === edge.source)?.type === 'balancer')
   ) {
     return scenario
   }
+  const ids = new Set([...scenario.nodes, ...scenario.edges].map((item) => item.id))
+  const uniqueId = (base: string) => {
+    let id = base
+    for (let suffix = 2; ids.has(id); suffix++) id = `${base}-${suffix}`
+    return id
+  }
+  const cacheId = uniqueId('catalog-cache')
+  const databaseX = Math.min(50_000, database.x + 210)
+  const cacheEdgeId = uniqueId('catalog-cache-link')
   return {
     ...scenario,
     nodes: [
-      ...scenario.nodes.map((node) => (node.id === database.id ? { ...node, x: node.x + 210 } : node)),
-      component('cache', 'catalog-cache', database.x, database.y),
+      ...scenario.nodes.map((node) => (node.id === database.id ? { ...node, x: databaseX } : node)),
+      component('cache', cacheId, databaseX - 210, database.y),
     ],
     edges: [
-      ...scenario.edges.map((edge) =>
-        edge.target === database.id ? { ...edge, target: 'catalog-cache' } : edge,
-      ),
-      link('catalog-cache', database.id),
+      ...scenario.edges.map((edge) => (incoming.includes(edge) ? { ...edge, target: cacheId } : edge)),
+      link(cacheId, database.id, cacheEdgeId),
     ],
   }
 }
