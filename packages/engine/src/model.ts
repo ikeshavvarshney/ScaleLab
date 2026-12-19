@@ -1,9 +1,27 @@
 import type { ArchitectureNode, Scenario } from '@scalelab/schema'
 
-export type Failure = 'timeout' | 'offline' | 'unroutable' | 'partition' | 'packet-loss' | 'queue-full' | 'rate-limit' | 'read-only'
+export type Failure =
+  | 'timeout'
+  | 'offline'
+  | 'unroutable'
+  | 'partition'
+  | 'packet-loss'
+  | 'queue-full'
+  | 'rate-limit'
+  | 'read-only'
 export type Outcome = 'pending' | 'success' | Failure
-export type Stage = 'arrival' | 'transfer' | 'received' | 'queued' | 'processing' |
-  'processed' | 'hit' | 'miss' | 'completed' | 'failed' | 'fault'
+export type Stage =
+  | 'arrival'
+  | 'transfer'
+  | 'received'
+  | 'queued'
+  | 'processing'
+  | 'processed'
+  | 'hit'
+  | 'miss'
+  | 'completed'
+  | 'failed'
+  | 'fault'
 export interface TimelineEvent {
   time: number
   stage: Stage

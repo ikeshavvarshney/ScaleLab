@@ -4,21 +4,52 @@ import { X } from 'lucide-react'
 import { Button } from './components/ui/button'
 export { Button } from './components/ui/button'
 
-export function IconButton({ label, children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
-  return <Button {...props} variant="icon" title={label} aria-label={label}>{children}</Button>
+export function IconButton({
+  label,
+  children,
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+  return (
+    <Button {...props} variant="icon" title={label} aria-label={label}>
+      {children}
+    </Button>
+  )
 }
 
-export function Modal({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
+export function Modal({
+  title,
+  children,
+  onClose,
+}: {
+  title: string
+  children: ReactNode
+  onClose: () => void
+}) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const element = dialog.current
     if (element && !element.open) element.showModal()
     return () => element?.close()
   }, [])
-  return <dialog ref={dialog} className="dialog" aria-label={title} onCancel={event => { event.preventDefault(); onClose() }}>
-    <header><h2>{title}</h2><IconButton label="Close dialog" onClick={onClose}><X size={17} /></IconButton></header>
-    <div className="dialog-content">{children}</div>
-  </dialog>
+  return (
+    <dialog
+      ref={dialog}
+      className="dialog"
+      aria-label={title}
+      onCancel={(event) => {
+        event.preventDefault()
+        onClose()
+      }}
+    >
+      <header>
+        <h2>{title}</h2>
+        <IconButton label="Close dialog" onClick={onClose}>
+          <X size={17} />
+        </IconButton>
+      </header>
+      <div className="dialog-content">{children}</div>
+    </dialog>
+  )
 }
 
 export const number = new Intl.NumberFormat('en', { maximumFractionDigits: 1 })

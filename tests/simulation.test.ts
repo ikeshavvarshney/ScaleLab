@@ -1,23 +1,51 @@
 import { describe, expect, it } from 'vitest'
 import fc from 'fast-check'
-import { Simulation, checkInvariants, compareScenarios, difference, findings, minimizeFaults, runScenario } from '@scalelab/engine'
+import {
+  Simulation,
+  checkInvariants,
+  compareScenarios,
+  difference,
+  findings,
+  minimizeFaults,
+  runScenario,
+} from '@scalelab/engine'
 import type { ArchitectureNode, Scenario } from '@scalelab/schema'
 import { addCatalogCache, component, example, exampleNames, link } from '../scenarios/catalog'
 
-const makeLink = (source: string, target: string, latencyMs = 0) => ({ ...link(source, target), latencyMs, jitterMs: 0 })
+const makeLink = (source: string, target: string, latencyMs = 0) => ({
+  ...link(source, target),
+  latencyMs,
+  jitterMs: 0,
+})
 const traffic = (rate: number, timeoutMs = 200): Extract<ArchitectureNode, { type: 'traffic' }> => ({
-  ...component('traffic', 't'), type: 'traffic', rate, timeoutMs, keySpace: 1,
-  readRatio: 1, pattern: 'constant',
+  ...component('traffic', 't'),
+  type: 'traffic',
+  rate,
+  timeoutMs,
+  keySpace: 1,
+  readRatio: 1,
+  pattern: 'constant',
 })
 const app = (id: string, serviceMs: number, queue = 1): Extract<ArchitectureNode, { type: 'app' }> => ({
-  ...component('app', id), type: 'app', serviceMs, queue, instances: 1, capacity: 1,
+  ...component('app', id),
+  type: 'app',
+  serviceMs,
+  queue,
+  instances: 1,
+  capacity: 1,
 })
 const minimal = (nodes: ArchitectureNode[], edges: Scenario['edges'], durationMs = 100): Scenario => ({
-  version: 1, name: 'Test topology', seed: 42, durationMs, eventBudget: 50_000, nodes, edges, faults: [],
+  version: 1,
+  name: 'Test topology',
+  seed: 42,
+  durationMs,
+  eventBudget: 50_000,
+  nodes,
+  edges,
+  faults: [],
 })
-const single = (rate = 100, serviceMs = 1, queue = 1) => minimal(
-  [traffic(rate), app('a', serviceMs, queue)], [makeLink('t', 'a')],
-)
+const single = (rate = 100, serviceMs = 1, queue = 1) =>
+  minimal([traffic(rate), app('a', serviceMs, queue)], [makeLink('t', 'a')])
 
 function detail(scenario: Scenario) {
   const engine = new Simulation(scenario)
@@ -30,14 +58,23 @@ describe('request timing and accounting', () => {
     const simulation = detail({ ...single(100, 25, 1), durationMs: 60 })
     const result = simulation.snapshot()
     expect(result.metrics).toMatchObject({
-      arrived: 6, succeeded: 2, failed: 2, pending: 2, averageMs: 32.5,
-      p50Ms: 25, p95Ms: 40, dropped: 2, errorRate: 0.5,
+      arrived: 6,
+      succeeded: 2,
+      failed: 2,
+      pending: 2,
+      averageMs: 32.5,
+      p50Ms: 25,
+      p95Ms: 40,
+      dropped: 2,
+      errorRate: 0.5,
     })
-    expect(simulation.trace('t:2')?.events).toEqual(expect.arrayContaining([
-      expect.objectContaining({ stage: 'queued', time: 10 }),
-      expect.objectContaining({ stage: 'processing', time: 25 }),
-      expect.objectContaining({ stage: 'completed', time: 50 }),
-    ]))
+    expect(simulation.trace('t:2')?.events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ stage: 'queued', time: 10 }),
+        expect.objectContaining({ stage: 'processing', time: 25 }),
+        expect.objectContaining({ stage: 'completed', time: 50 }),
+      ]),
+    )
     expect(result.components[1]).toMatchObject({ active: 1, queue: 1, peakQueue: 1, rejected: 2 })
   })
 
@@ -53,8 +90,15 @@ describe('request timing and accounting', () => {
     const scenario = single(100, 7)
     scenario.edges[0].latencyMs = 3
     const result = runScenario(scenario)
-    expect(result.metrics).toMatchObject({ succeeded: 10, incomingRps: 100, throughput: 100,
-      p50Ms: 10, p95Ms: 10, p99Ms: 10, averageMs: 10 })
+    expect(result.metrics).toMatchObject({
+      succeeded: 10,
+      incomingRps: 100,
+      throughput: 100,
+      p50Ms: 10,
+      p95Ms: 10,
+      p99Ms: 10,
+      averageMs: 10,
+    })
     expect(result.components[1].utilization).toBeCloseTo(0.7)
   })
 
@@ -65,95 +109,132 @@ describe('request timing and accounting', () => {
     const simulation = detail(scenario)
     expect(simulation.trace('t:1')).toMatchObject({ finished: 11 })
     expect(simulation.trace('t:2')).toMatchObject({ finished: 19 })
-    expect(simulation.trace('t:2')?.events).toContainEqual(expect.objectContaining({
-      stage: 'transfer', detail: expect.stringContaining('8 ms link queue · 8 ms serialization'),
-    }))
+    expect(simulation.trace('t:2')?.events).toContainEqual(
+      expect.objectContaining({
+        stage: 'transfer',
+        detail: expect.stringContaining('8 ms link queue · 8 ms serialization'),
+      }),
+    )
   })
 
   it('preserves conservation, bounds, and monotonic time across randomized inputs', () => {
-    fc.assert(fc.property(
-      fc.integer({ min: 10, max: 500 }), fc.integer({ min: 1, max: 70 }), fc.integer({ min: 0, max: 12 }),
-      fc.integer({ min: 1, max: 20 }),
-      (rate, service, queue, budget) => {
-        const scenario = single(rate, service, queue)
-        const instance = new Simulation(scenario)
-        let lastTime = 0
-        while (instance.state === 'running') {
-          instance.advance(scenario.durationMs, budget)
-          const view = instance.snapshot(false)
-          expect(view.time).toBeGreaterThanOrEqual(lastTime)
-          expect(view.metrics.arrived).toBe(view.metrics.succeeded + view.metrics.failed + view.metrics.pending)
-          expect(view.components[1].active).toBeLessThanOrEqual(1)
-          expect(view.components[1].queue).toBeLessThanOrEqual(queue)
-          expect(Object.values(view.metrics).filter(value => typeof value === 'number').every(Number.isFinite)).toBe(true)
-          lastTime = view.time
-        }
-        expect(instance.snapshot(false)).toEqual(runScenario(scenario))
-      },
-    ))
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 10, max: 500 }),
+        fc.integer({ min: 1, max: 70 }),
+        fc.integer({ min: 0, max: 12 }),
+        fc.integer({ min: 1, max: 20 }),
+        (rate, service, queue, budget) => {
+          const scenario = single(rate, service, queue)
+          const instance = new Simulation(scenario)
+          let lastTime = 0
+          while (instance.state === 'running') {
+            instance.advance(scenario.durationMs, budget)
+            const view = instance.snapshot(false)
+            expect(view.time).toBeGreaterThanOrEqual(lastTime)
+            expect(view.metrics.arrived).toBe(
+              view.metrics.succeeded + view.metrics.failed + view.metrics.pending,
+            )
+            expect(view.components[1].active).toBeLessThanOrEqual(1)
+            expect(view.components[1].queue).toBeLessThanOrEqual(queue)
+            expect(
+              Object.values(view.metrics)
+                .filter((value) => typeof value === 'number')
+                .every(Number.isFinite),
+            ).toBe(true)
+            lastTime = view.time
+          }
+          expect(instance.snapshot(false)).toEqual(runScenario(scenario))
+        },
+      ),
+    )
   })
 
   it('agrees with an independent FIFO recurrence for random service and queue settings', () => {
-    fc.assert(fc.property(fc.integer({ min: 1, max: 80 }), fc.integer({ min: 0, max: 10 }),
-      fc.integer({ min: 1, max: 30 }), (service, queue, ticks) => {
-        const durationMs = ticks * 10
-        const scenario = { ...single(100, service, queue), durationMs }
-        scenario.nodes[0] = traffic(100, 1000)
-        const finishQueue: number[] = []
-        const latencies: number[] = []
-        let rejected = 0
-        let pending = 0
-        for (let start = 0; start < durationMs; start += 10) {
-          while (finishQueue.length && finishQueue[0] <= start) finishQueue.shift()
-          if (finishQueue.length === queue + 1) {
-            rejected++
-            continue
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 80 }),
+        fc.integer({ min: 0, max: 10 }),
+        fc.integer({ min: 1, max: 30 }),
+        (service, queue, ticks) => {
+          const durationMs = ticks * 10
+          const scenario = { ...single(100, service, queue), durationMs }
+          scenario.nodes[0] = traffic(100, 1000)
+          const finishQueue: number[] = []
+          const latencies: number[] = []
+          let rejected = 0
+          let pending = 0
+          for (let start = 0; start < durationMs; start += 10) {
+            while (finishQueue.length && finishQueue[0] <= start) finishQueue.shift()
+            if (finishQueue.length === queue + 1) {
+              rejected++
+              continue
+            }
+            const finish = Math.max(start, finishQueue.at(-1) ?? 0) + service
+            finishQueue.push(finish)
+            if (finish <= durationMs) latencies.push(finish - start)
+            else pending++
           }
-          const finish = Math.max(start, finishQueue.at(-1) ?? 0) + service
-          finishQueue.push(finish)
-          if (finish <= durationMs) latencies.push(finish - start)
-          else pending++
-        }
-        latencies.sort((first, second) => first - second)
-        const result = runScenario(scenario).metrics
-        expect(result).toMatchObject({
-          arrived: ticks, failed: rejected, succeeded: latencies.length, pending,
-          p50Ms: latencies[Math.ceil(latencies.length * 0.50) - 1] ?? 0,
-          p95Ms: latencies[Math.ceil(latencies.length * 0.95) - 1] ?? 0,
-          p99Ms: latencies[Math.ceil(latencies.length * 0.99) - 1] ?? 0,
-        })
-      },
-    ))
+          latencies.sort((first, second) => first - second)
+          const result = runScenario(scenario).metrics
+          expect(result).toMatchObject({
+            arrived: ticks,
+            failed: rejected,
+            succeeded: latencies.length,
+            pending,
+            p50Ms: latencies[Math.ceil(latencies.length * 0.5) - 1] ?? 0,
+            p95Ms: latencies[Math.ceil(latencies.length * 0.95) - 1] ?? 0,
+            p99Ms: latencies[Math.ceil(latencies.length * 0.99) - 1] ?? 0,
+          })
+        },
+      ),
+    )
   })
 })
 
 describe('routing and component state', () => {
-  const balanced = (strategy: 'round-robin' | 'least-connections' | 'random', aService = 1) => minimal(
-    [traffic(100), { ...component('balancer', 'lb'), type: 'balancer', strategy, healthAware: true },
-      app('a', aService, 20), app('b', 1, 20)],
-    [makeLink('t', 'lb'), makeLink('lb', 'a'), makeLink('lb', 'b')],
-  )
+  const balanced = (strategy: 'round-robin' | 'least-connections' | 'random', aService = 1) =>
+    minimal(
+      [
+        traffic(100),
+        { ...component('balancer', 'lb'), type: 'balancer', strategy, healthAware: true },
+        app('a', aService, 20),
+        app('b', 1, 20),
+      ],
+      [makeLink('t', 'lb'), makeLink('lb', 'a'), makeLink('lb', 'b')],
+    )
 
   it('distributes round-robin requests and skips unhealthy targets', () => {
     const scenario = balanced('round-robin')
-    expect(runScenario(scenario).components.slice(2).map(node => node.received)).toEqual([5, 5])
+    expect(
+      runScenario(scenario)
+        .components.slice(2)
+        .map((node) => node.received),
+    ).toEqual([5, 5])
     scenario.faults.push({ kind: 'down', target: 'a', atMs: 20 }, { kind: 'up', target: 'a', atMs: 100 })
     const result = runScenario(scenario)
-    expect(result.components.slice(2).map(node => node.received)).toEqual([1, 9])
+    expect(result.components.slice(2).map((node) => node.received)).toEqual([1, 9])
     expect(result.metrics.failed).toBe(0)
   })
 
   it('uses least connections including in-flight reservations', () => {
     const scenario = balanced('least-connections', 60)
     const simulation = detail(scenario)
-    expect(simulation.trace('t:1')?.events).toContainEqual(expect.objectContaining({ stage: 'received', component: 'a' }))
-    expect(simulation.trace('t:2')?.events).toContainEqual(expect.objectContaining({ stage: 'received', component: 'b' }))
+    expect(simulation.trace('t:1')?.events).toContainEqual(
+      expect.objectContaining({ stage: 'received', component: 'a' }),
+    )
+    expect(simulation.trace('t:2')?.events).toContainEqual(
+      expect.objectContaining({ stage: 'received', component: 'b' }),
+    )
     expect(simulation.snapshot().components[3].received).toBeGreaterThan(6)
   })
 
   it('crashes queued and active work, then resumes service after recovery', () => {
     const scenario = single(100, 25, 10)
-    scenario.faults = [{ kind: 'down', target: 'a', atMs: 18 }, { kind: 'up', target: 'a', atMs: 41 }]
+    scenario.faults = [
+      { kind: 'down', target: 'a', atMs: 18 },
+      { kind: 'up', target: 'a', atMs: 41 },
+    ]
     const simulation = detail(scenario)
     expect(simulation.trace('t:1')).toMatchObject({ outcome: 'offline', finished: 18 })
     expect(simulation.trace('t:2')).toMatchObject({ outcome: 'offline', finished: 18 })
@@ -165,7 +246,10 @@ describe('routing and component state', () => {
     const scenario = single()
     scenario.edges[0].latencyMs = 20
     const target = scenario.edges[0].id
-    scenario.faults = [{ kind: 'partition', target, atMs: 5 }, { kind: 'restore', target, atMs: 15 }]
+    scenario.faults = [
+      { kind: 'partition', target, atMs: 5 },
+      { kind: 'restore', target, atMs: 15 },
+    ]
     const simulation = detail(scenario)
     expect(simulation.trace('t:1')).toMatchObject({ outcome: 'partition', finished: 5 })
     expect(simulation.trace('t:2')).toMatchObject({ outcome: 'partition', finished: 10 })
@@ -177,8 +261,11 @@ describe('routing and component state', () => {
     const scenario = single()
     const target = scenario.edges[0].id
     scenario.edges[0].latencyMs = 15
-    scenario.faults = [{ kind: 'latency', target, atMs: 5, value: 2 },
-      { kind: 'loss', target, atMs: 15, value: 1 }, { kind: 'loss', target, atMs: 25, value: 0 }]
+    scenario.faults = [
+      { kind: 'latency', target, atMs: 5, value: 2 },
+      { kind: 'loss', target, atMs: 15, value: 1 },
+      { kind: 'loss', target, atMs: 25, value: 0 },
+    ]
     const simulation = detail(scenario)
     expect(simulation.trace('t:1')).toMatchObject({ outcome: 'success', finished: 16 })
     expect(simulation.trace('t:2')).toMatchObject({ outcome: 'success', finished: 13 })
@@ -190,18 +277,28 @@ describe('routing and component state', () => {
     const scenario = single(100, 40, 10)
     scenario.faults = [{ kind: 'scale', target: 'a', atMs: 15, value: 2 }]
     const simulation = detail(scenario)
-    expect(simulation.trace('t:2')?.events).toContainEqual(expect.objectContaining({ stage: 'processing', time: 15 }))
+    expect(simulation.trace('t:2')?.events).toContainEqual(
+      expect.objectContaining({ stage: 'processing', time: 15 }),
+    )
     expect(simulation.snapshot().components[1].instances).toBe(2)
   })
 
   it('scales under sustained utilization with a cooldown and bounded instances', () => {
     const scenario = { ...single(100, 50, 25), durationMs: 350 }
-    scenario.nodes[1] = { ...app('a', 50, 25), type: 'app', autoscaling: {
-      minimum: 1, maximum: 3, target: 0.8, periodMs: 25, cooldownMs: 75,
-    } }
+    scenario.nodes[1] = {
+      ...app('a', 50, 25),
+      type: 'app',
+      autoscaling: {
+        minimum: 1,
+        maximum: 3,
+        target: 0.8,
+        periodMs: 25,
+        cooldownMs: 75,
+      },
+    }
     const result = detail(scenario).snapshot()
-    const decisions = result.failureTimeline.filter(event => event.detail?.startsWith('Autoscaled'))
-    expect(decisions.map(decision => decision.time)).toEqual([25, 100])
+    const decisions = result.failureTimeline.filter((event) => event.detail?.startsWith('Autoscaled'))
+    expect(decisions.map((decision) => decision.time)).toEqual([25, 100])
     expect(result.components[1].instances).toBe(3)
   })
 
@@ -215,27 +312,48 @@ describe('routing and component state', () => {
   })
 
   it('enforces the database start rate independently from connection capacity', () => {
-    const spec: ArchitectureNode = { ...component('database', 'd'), type: 'database',
-      capacity: 2, queue: 50, readMs: 1, writeMs: 3, maxRps: 50 }
+    const spec: ArchitectureNode = {
+      ...component('database', 'd'),
+      type: 'database',
+      capacity: 2,
+      queue: 50,
+      readMs: 1,
+      writeMs: 3,
+      maxRps: 50,
+    }
     const simulation = detail(minimal([traffic(100), spec], [makeLink('t', 'd')]))
     expect(simulation.snapshot().metrics).toMatchObject({ succeeded: 5, pending: 5 })
-    expect(simulation.trace('t:2')?.events).toContainEqual(expect.objectContaining({ stage: 'processing', time: 20 }))
+    expect(simulation.trace('t:2')?.events).toContainEqual(
+      expect.objectContaining({ stage: 'processing', time: 20 }),
+    )
   })
 })
 
 describe('cache', () => {
   it('serves hits before TTL and misses at the expiry boundary', () => {
-    const spec: ArchitectureNode = { ...component('cache', 'c'), type: 'cache', entries: 2, ttlMs: 19, lookupMs: 1 }
+    const spec: ArchitectureNode = {
+      ...component('cache', 'c'),
+      type: 'cache',
+      entries: 2,
+      ttlMs: 19,
+      lookupMs: 1,
+    }
     const scenario = minimal([traffic(100), spec, app('a', 1)], [makeLink('t', 'c'), makeLink('c', 'a')])
     const simulation = detail(scenario)
-    expect(simulation.trace('t:1')?.events.some(event => event.stage === 'miss')).toBe(true)
-    expect(simulation.trace('t:2')?.events.some(event => event.stage === 'hit')).toBe(true)
-    expect(simulation.trace('t:3')?.events.some(event => event.stage === 'miss')).toBe(true)
+    expect(simulation.trace('t:1')?.events.some((event) => event.stage === 'miss')).toBe(true)
+    expect(simulation.trace('t:2')?.events.some((event) => event.stage === 'hit')).toBe(true)
+    expect(simulation.trace('t:3')?.events.some((event) => event.stage === 'miss')).toBe(true)
     expect(simulation.snapshot().metrics.cacheHitRatio).toBe(0.5)
   })
 
   it('uses LRU eviction and invalidates a key after a write', () => {
-    const spec: ArchitectureNode = { ...component('cache', 'c'), type: 'cache', entries: 2, ttlMs: 1000, lookupMs: 1 }
+    const spec: ArchitectureNode = {
+      ...component('cache', 'c'),
+      type: 'cache',
+      entries: 2,
+      ttlMs: 1000,
+      lookupMs: 1,
+    }
     const source = { ...traffic(100), keySpace: 4, readRatio: 0.75 } as ArchitectureNode
     const scenario = minimal([source, spec, app('a', 1)], [makeLink('t', 'c'), makeLink('c', 'a')], 500)
     const model = detail(scenario)
@@ -250,9 +368,12 @@ describe('cache', () => {
         if (previous >= 0) invalidated++
         continue
       }
-      expect(trace.events.some(event => event.stage === 'hit')).toBe(previous >= 0)
+      expect(trace.events.some((event) => event.stage === 'hit')).toBe(previous >= 0)
       keys.push(trace.key)
-      if (keys.length > 2) { keys.shift(); evictions++ }
+      if (keys.length > 2) {
+        keys.shift()
+        evictions++
+      }
     }
     expect(evictions).toBeGreaterThan(0)
     expect(invalidated).toBeGreaterThan(0)
@@ -261,25 +382,58 @@ describe('cache', () => {
 
 describe('asynchronous infrastructure', () => {
   it('acknowledges enqueue before completion and keeps broker backlog bounded', () => {
-    const broker: ArchitectureNode = { ...component('queue', 'q'), type: 'queue', backlog: 1, retries: 0, retryMs: 5 }
-    const worker: ArchitectureNode = { ...component('worker', 'w'), type: 'worker', capacity: 1, serviceMs: 25 }
+    const broker: ArchitectureNode = {
+      ...component('queue', 'q'),
+      type: 'queue',
+      backlog: 1,
+      retries: 0,
+      retryMs: 5,
+    }
+    const worker: ArchitectureNode = {
+      ...component('worker', 'w'),
+      type: 'worker',
+      capacity: 1,
+      serviceMs: 25,
+    }
     const scenario = minimal([traffic(100), broker, worker], [makeLink('t', 'q'), makeLink('q', 'w')], 60)
     const simulation = detail(scenario)
     const metrics = simulation.snapshot().metrics
-    expect(metrics).toMatchObject({ arrived: 6, succeeded: 2, failed: 4, pending: 0,
-      jobsAccepted: 2, jobsCompleted: 2, jobsFailed: 0, jobsPending: 0 })
+    expect(metrics).toMatchObject({
+      arrived: 6,
+      succeeded: 2,
+      failed: 4,
+      pending: 0,
+      jobsAccepted: 2,
+      jobsCompleted: 2,
+      jobsFailed: 0,
+      jobsPending: 0,
+    })
     expect(simulation.trace('t:1')).toMatchObject({ outcome: 'success', finished: 0 })
     expect(simulation.trace('t:1:job')).toMatchObject({ parent: 't:1', outcome: 'success', finished: 25 })
   })
 
   it('retries an interrupted job and ignores the old completion', () => {
-    const broker: ArchitectureNode = { ...component('queue', 'q'), type: 'queue', backlog: 10, retries: 2, retryMs: 10 }
-    const worker: ArchitectureNode = { ...component('worker', 'w'), type: 'worker', capacity: 1, serviceMs: 25 }
+    const broker: ArchitectureNode = {
+      ...component('queue', 'q'),
+      type: 'queue',
+      backlog: 10,
+      retries: 2,
+      retryMs: 10,
+    }
+    const worker: ArchitectureNode = {
+      ...component('worker', 'w'),
+      type: 'worker',
+      capacity: 1,
+      serviceMs: 25,
+    }
     const scenario = minimal([traffic(20), broker, worker], [makeLink('t', 'q'), makeLink('q', 'w')], 100)
-    scenario.faults = [{ kind: 'down', target: 'w', atMs: 50 }, { kind: 'up', target: 'w', atMs: 56 }]
+    scenario.faults = [
+      { kind: 'down', target: 'w', atMs: 50 },
+      { kind: 'up', target: 'w', atMs: 56 },
+    ]
     const simulation = detail(scenario)
     expect(simulation.trace('t:1:job')).toMatchObject({ outcome: 'success', finished: 85 })
-    expect(simulation.trace('t:1:job')?.events.filter(event => event.stage === 'completed')).toHaveLength(1)
+    expect(simulation.trace('t:1:job')?.events.filter((event) => event.stage === 'completed')).toHaveLength(1)
     const { jobsAccepted, jobsPending, jobsCompleted, jobsFailed } = simulation.snapshot().metrics
     expect(jobsAccepted).toBe(jobsPending + jobsCompleted + jobsFailed)
     expect(jobsCompleted).toBe(1)
@@ -288,19 +442,46 @@ describe('asynchronous infrastructure', () => {
   it('counts stale replica reads and restores monotonic versions after recovery', () => {
     const reads = { ...traffic(100), id: 'reads' }
     const writes = { ...traffic(20), id: 'writes', readRatio: 0 } as ArchitectureNode
-    const primary: ArchitectureNode = { ...component('database', 'd'), type: 'database', readMs: 1, writeMs: 1,
-      capacity: 1, queue: 3, maxRps: 0 }
-    const replica: ArchitectureNode = { ...component('replica', 'r'), type: 'replica', primary: 'd',
-      readMs: 1, lagMs: 25, capacity: 1, queue: 3 }
-    const scenario = minimal([reads, writes, primary, replica], [makeLink('reads', 'r'), makeLink('writes', 'd')], 200)
-    scenario.faults = [{ kind: 'down', target: 'r', atMs: 100 }, { kind: 'up', target: 'r', atMs: 120 }]
+    const primary: ArchitectureNode = {
+      ...component('database', 'd'),
+      type: 'database',
+      readMs: 1,
+      writeMs: 1,
+      capacity: 1,
+      queue: 3,
+      maxRps: 0,
+    }
+    const replica: ArchitectureNode = {
+      ...component('replica', 'r'),
+      type: 'replica',
+      primary: 'd',
+      readMs: 1,
+      lagMs: 25,
+      capacity: 1,
+      queue: 3,
+    }
+    const scenario = minimal(
+      [reads, writes, primary, replica],
+      [makeLink('reads', 'r'), makeLink('writes', 'd')],
+      200,
+    )
+    scenario.faults = [
+      { kind: 'down', target: 'r', atMs: 100 },
+      { kind: 'up', target: 'r', atMs: 120 },
+    ]
     const simulation = detail(scenario)
-    expect(simulation.trace('reads:7')?.events).toContainEqual(expect.objectContaining({
-      stage: 'processed', detail: 'Stale read: replica version 0, primary version 1',
-    }))
-    expect(simulation.trace('reads:9')?.events).toContainEqual(expect.objectContaining({
-      stage: 'processed', detail: 'Replica version 1',
-    }))
+    expect(simulation.trace('reads:7')?.events).toContainEqual(
+      expect.objectContaining({
+        stage: 'processed',
+        detail: 'Stale read: replica version 0, primary version 1',
+      }),
+    )
+    expect(simulation.trace('reads:9')?.events).toContainEqual(
+      expect.objectContaining({
+        stage: 'processed',
+        detail: 'Replica version 1',
+      }),
+    )
     expect(simulation.snapshot().metrics.replicaReads).toBe(18)
     expect(simulation.snapshot().metrics.staleReads).toBeGreaterThan(0)
     expect(simulation.snapshot().metrics.replicationLagMs).toBeGreaterThan(0)
@@ -340,8 +521,11 @@ describe('reproducibility and analysis', () => {
 
   it('minimizes faults while preserving a measurable failure', () => {
     const scenario = single()
-    scenario.faults = [{ kind: 'up', atMs: 8, target: 'a' },
-      { kind: 'down', atMs: 15, target: 'a' }, { kind: 'up', atMs: 21, target: 'a' }]
+    scenario.faults = [
+      { kind: 'up', atMs: 8, target: 'a' },
+      { kind: 'down', atMs: 15, target: 'a' },
+      { kind: 'up', atMs: 21, target: 'a' },
+    ]
     const result = minimizeFaults(scenario, 'offline')
     expect(result.scenario.faults).toEqual([scenario.faults[1]])
     expect(result.localMinimum).toBe(true)
@@ -354,7 +538,7 @@ describe('reproducibility and analysis', () => {
       const scenario = example(index)
       const result = runScenario(scenario)
       expect(result.state).toBe('finished')
-      expect(checkInvariants(scenario, result).every(rule => rule.pass)).toBe(true)
+      expect(checkInvariants(scenario, result).every((rule) => rule.pass)).toBe(true)
     })
   })
 
@@ -362,15 +546,15 @@ describe('reproducibility and analysis', () => {
     const base = example()
     const scaled = {
       ...base,
-      nodes: base.nodes.map(node => node.type === 'app' ? { ...node, instances: 2 } : node),
+      nodes: base.nodes.map((node) => (node.type === 'app' ? { ...node, instances: 2 } : node)),
     }
     const first = runScenario(base)
     const second = runScenario(scaled)
     const third = runScenario(addCatalogCache(scaled))
-    expect(first.components.find(component => component.id === 'checkout-a')?.rejected).toBeGreaterThan(0)
-    expect(first.components.find(component => component.id === 'database')?.rejected).toBe(0)
-    expect(second.components.find(component => component.id === 'checkout-a')?.rejected).toBe(0)
-    expect(second.components.find(component => component.id === 'database')?.rejected).toBeGreaterThan(0)
+    expect(first.components.find((component) => component.id === 'checkout-a')?.rejected).toBeGreaterThan(0)
+    expect(first.components.find((component) => component.id === 'database')?.rejected).toBe(0)
+    expect(second.components.find((component) => component.id === 'checkout-a')?.rejected).toBe(0)
+    expect(second.components.find((component) => component.id === 'database')?.rejected).toBeGreaterThan(0)
     expect(third.metrics.cacheHitRatio).toBeGreaterThan(0.5)
     expect(third.metrics.succeeded).toBeGreaterThan(second.metrics.succeeded)
   })

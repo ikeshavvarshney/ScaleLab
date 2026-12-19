@@ -12,8 +12,14 @@ const frame = 125
 const send = (update: WorkerUpdate) => self.postMessage(update)
 
 function publish() {
-  if (simulation) send({ type: 'view', view: simulation.snapshot(), playing: timer !== undefined, stopped,
-    checkpoint: simulation.checkpoint() })
+  if (simulation)
+    send({
+      type: 'view',
+      view: simulation.snapshot(),
+      playing: timer !== undefined,
+      stopped,
+      checkpoint: simulation.checkpoint(),
+    })
 }
 
 function pause() {
@@ -88,8 +94,12 @@ self.onmessage = (message: MessageEvent<WorkerCommand>) => {
         if (scenario) simulation = new Simulation(scenario)
         publish()
         break
-      case 'seek': seek(command.time); break
-      case 'speed': speed = command.value; break
+      case 'seek':
+        seek(command.time)
+        break
+      case 'speed':
+        speed = command.value
+        break
       case 'restore':
         pause()
         stopped = false
@@ -97,7 +107,9 @@ self.onmessage = (message: MessageEvent<WorkerCommand>) => {
         scenario = command.checkpoint.scenario
         publish()
         break
-      case 'trace': send({ type: 'trace', trace: simulation?.trace(command.id) }); break
+      case 'trace':
+        send({ type: 'trace', trace: simulation?.trace(command.id) })
+        break
       case 'compare':
         pause()
         publish()

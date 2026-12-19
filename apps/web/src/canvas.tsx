@@ -1,7 +1,27 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Background, BackgroundVariant, Controls, Handle, MiniMap, Position, ReactFlow, useReactFlow, useNodesState } from '@xyflow/react'
+import {
+  Background,
+  BackgroundVariant,
+  Controls,
+  Handle,
+  MiniMap,
+  Position,
+  ReactFlow,
+  useReactFlow,
+  useNodesState,
+} from '@xyflow/react'
 import type { Connection, Edge, Node, NodeProps } from '@xyflow/react'
-import { Activity, ArrowRightLeft, Database, DatabaseBackup, Layers2, Server, ShieldCheck, Workflow, Zap } from 'lucide-react'
+import {
+  Activity,
+  ArrowRightLeft,
+  Database,
+  DatabaseBackup,
+  Layers2,
+  Server,
+  ShieldCheck,
+  Workflow,
+  Zap,
+} from 'lucide-react'
 import type { ComponentMetrics, LinkMetrics } from '@scalelab/engine'
 import type { ArchitectureNode, Link, Scenario } from '@scalelab/schema'
 import { percent } from './ui'
@@ -25,47 +45,94 @@ function ArchitectureCard({ data, selected }: NodeProps<CanvasNode>) {
   const item = componentLibrary[spec.type]
   const Icon = item.icon
   const label = metric?.status ?? 'healthy'
-  const value = spec.type === 'traffic' ? `${spec.rate} req/s`
-    : spec.type === 'app' ? `${metric?.instances ?? spec.instances} instance${(metric?.instances ?? spec.instances) === 1 ? '' : 's'}`
-    : spec.type === 'database' ? `${spec.capacity} connections`
-    : spec.type === 'replica' ? `${spec.lagMs} ms replication`
-    : spec.type === 'gateway' ? `${spec.rate} req/s limit`
-    : spec.type === 'cache' ? `${spec.entries} keys`
-    : spec.type === 'queue' ? `${spec.backlog} job slots`
-    : spec.type === 'worker' ? `${spec.capacity} work slots` : spec.strategy.replaceAll('-', ' ')
-  return <article className={`architecture-card ${selected ? 'selected' : ''} ${emphasized ? 'emphasized' : ''}`}>
-    {spec.type !== 'traffic' && <Handle type="target" position={Position.Left} />}
-    <div className="node-top"><span className={`component-icon ${item.color}`}><Icon size={16} /></span>
-      <span title={label} className={`status-dot ${label}`} /></div>
-    <strong>{spec.name}</strong>
-    <div className="node-meta"><span>{value}</span>{Boolean(metric?.capacity) && <span>{percent(metric!.utilization)}</span>}</div>
-    {spec.type !== 'database' && spec.type !== 'replica' && spec.type !== 'worker' && <Handle type="source" position={Position.Right} />}
-  </article>
+  const value =
+    spec.type === 'traffic'
+      ? `${spec.rate} req/s`
+      : spec.type === 'app'
+        ? `${metric?.instances ?? spec.instances} instance${(metric?.instances ?? spec.instances) === 1 ? '' : 's'}`
+        : spec.type === 'database'
+          ? `${spec.capacity} connections`
+          : spec.type === 'replica'
+            ? `${spec.lagMs} ms replication`
+            : spec.type === 'gateway'
+              ? `${spec.rate} req/s limit`
+              : spec.type === 'cache'
+                ? `${spec.entries} keys`
+                : spec.type === 'queue'
+                  ? `${spec.backlog} job slots`
+                  : spec.type === 'worker'
+                    ? `${spec.capacity} work slots`
+                    : spec.strategy.replaceAll('-', ' ')
+  return (
+    <article className={`architecture-card ${selected ? 'selected' : ''} ${emphasized ? 'emphasized' : ''}`}>
+      {spec.type !== 'traffic' && <Handle type="target" position={Position.Left} />}
+      <div className="node-top">
+        <span className={`component-icon ${item.color}`}>
+          <Icon size={16} />
+        </span>
+        <span title={label} className={`status-dot ${label}`} />
+      </div>
+      <strong>{spec.name}</strong>
+      <div className="node-meta">
+        <span>{value}</span>
+        {Boolean(metric?.capacity) && <span>{percent(metric!.utilization)}</span>}
+      </div>
+      {spec.type !== 'database' && spec.type !== 'replica' && spec.type !== 'worker' && (
+        <Handle type="source" position={Position.Right} />
+      )}
+    </article>
+  )
 }
 
 const nodeTypes = { infra: ArchitectureCard }
 
 interface CanvasProps {
-  scenario: Scenario; metrics: ComponentMetrics[]; selected?: string; playing: boolean; highlighted: string[];
-  links: LinkMetrics[]; traffic: string[];
-  structuralKey: number; select: (id?: string) => void; move: (id: string, x: number, y: number) => void;
-  add: (type: ArchitectureNode['type'], position: { x: number; y: number }) => void;
-  connect: (source: string, target: string) => void; remove: (ids: string[]) => void;
+  scenario: Scenario
+  metrics: ComponentMetrics[]
+  selected?: string
+  playing: boolean
+  highlighted: string[]
+  links: LinkMetrics[]
+  traffic: string[]
+  structuralKey: number
+  select: (id?: string) => void
+  move: (id: string, x: number, y: number) => void
+  add: (type: ArchitectureNode['type'], position: { x: number; y: number }) => void
+  connect: (source: string, target: string) => void
+  remove: (ids: string[]) => void
   theme: 'dark' | 'light'
 }
 
 export function Canvas(props: CanvasProps) {
-  const { scenario, metrics, selected, playing, highlighted, links, traffic, structuralKey, select, move, add, connect, remove, theme } = props
+  const {
+    scenario,
+    metrics,
+    selected,
+    playing,
+    highlighted,
+    links,
+    traffic,
+    structuralKey,
+    select,
+    move,
+    add,
+    connect,
+    remove,
+    theme,
+  } = props
   const flow = useReactFlow<CanvasNode, Edge>()
   const [minimap, setMinimap] = useState(true)
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>([])
   useEffect(() => {
-    const byId = new Map(metrics.map(metric => [metric.id, metric]))
-    setNodes(previous => {
-      const positions = new Map(previous.filter(node => node.dragging).map(node => [node.id, node]))
-      return scenario.nodes.map(spec => ({
-        id: spec.id, type: 'infra', position: positions.get(spec.id)?.position ?? { x: spec.x, y: spec.y },
-        dragging: positions.has(spec.id), selected: spec.id === selected,
+    const byId = new Map(metrics.map((metric) => [metric.id, metric]))
+    setNodes((previous) => {
+      const positions = new Map(previous.filter((node) => node.dragging).map((node) => [node.id, node]))
+      return scenario.nodes.map((spec) => ({
+        id: spec.id,
+        type: 'infra',
+        position: positions.get(spec.id)?.position ?? { x: spec.x, y: spec.y },
+        dragging: positions.has(spec.id),
+        selected: spec.id === selected,
         data: { spec, metric: byId.get(spec.id), emphasized: highlighted.includes(spec.id) },
       }))
     })
@@ -75,39 +142,82 @@ export function Canvas(props: CanvasProps) {
     return () => clearTimeout(timeout)
   }, [flow, structuralKey])
 
-  const makeEdge = useCallback((edge: Link): Edge => ({
-    id: edge.id, source: edge.source, target: edge.target,
-    selected: selected === edge.id,
-    animated: playing && traffic.includes(edge.id),
-    className: [
-      links.find(link => link.id === edge.id)?.partitioned ? 'partition-link' : '',
-      highlighted.some(id => id === edge.source || id === edge.target || id === edge.id) ? 'highlight-link' : '',
-    ].join(' '),
-  }), [highlighted, links, playing, selected, traffic])
+  const makeEdge = useCallback(
+    (edge: Link): Edge => ({
+      id: edge.id,
+      source: edge.source,
+      target: edge.target,
+      selected: selected === edge.id,
+      animated: playing && traffic.includes(edge.id),
+      className: [
+        links.find((link) => link.id === edge.id)?.partitioned ? 'partition-link' : '',
+        highlighted.some((id) => id === edge.source || id === edge.target || id === edge.id)
+          ? 'highlight-link'
+          : '',
+      ].join(' '),
+    }),
+    [highlighted, links, playing, selected, traffic],
+  )
   const edges = useMemo(() => scenario.edges.map(makeEdge), [scenario.edges, makeEdge])
   const onConnect = (connection: Connection) => connect(connection.source, connection.target)
 
-  return <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} colorMode={theme}
-    minZoom={0.2} maxZoom={2.4} onNodesChange={onNodesChange} onConnect={onConnect}
-    onNodeClick={(_, node) => select(node.id)} onEdgeClick={(_, edge) => select(edge.id)}
-    onPaneClick={() => select()} onNodeDragStop={(_, node) => move(node.id, node.position.x, node.position.y)}
-    onDelete={({ nodes, edges }) => remove([...nodes, ...edges].map(item => item.id))}
-    onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' }}
-    onDrop={event => {
-      event.preventDefault()
-      const type = event.dataTransfer.getData('application/scalelab-component')
-      if (Object.hasOwn(componentLibrary, type)) {
-        add(type as ArchitectureNode['type'], flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }))
-      }
-    }}
-    defaultEdgeOptions={{ type: 'smoothstep' }} deleteKeyCode={['Delete', 'Backspace']} fitView>
-    <Background gap={21} size={1} variant={BackgroundVariant.Dots} />
-    <Controls position="bottom-left" showInteractive={false} />
-    <button className="minimap-toggle" aria-label={minimap ? 'Hide minimap' : 'Show minimap'}
-      onClick={() => setMinimap(value => !value)}>{minimap ? 'Hide map' : 'Show map'}</button>
-    {minimap && <MiniMap pannable zoomable position="bottom-right" nodeColor={node => {
-      const color = componentLibrary[(node as CanvasNode).data.spec.type].color
-      return ({ cyan: '#319eaa', violet: '#8062be', blue: '#4c76b7', amber: '#a98045', green: '#459075' })[color] ?? '#617893'
-    }} />}
-  </ReactFlow>
+  return (
+    <ReactFlow
+      nodes={nodes}
+      edges={edges}
+      nodeTypes={nodeTypes}
+      colorMode={theme}
+      minZoom={0.2}
+      maxZoom={2.4}
+      onNodesChange={onNodesChange}
+      onConnect={onConnect}
+      onNodeClick={(_, node) => select(node.id)}
+      onEdgeClick={(_, edge) => select(edge.id)}
+      onPaneClick={() => select()}
+      onNodeDragStop={(_, node) => move(node.id, node.position.x, node.position.y)}
+      onDelete={({ nodes, edges }) => remove([...nodes, ...edges].map((item) => item.id))}
+      onDragOver={(event) => {
+        event.preventDefault()
+        event.dataTransfer.dropEffect = 'copy'
+      }}
+      onDrop={(event) => {
+        event.preventDefault()
+        const type = event.dataTransfer.getData('application/scalelab-component')
+        if (Object.hasOwn(componentLibrary, type)) {
+          add(
+            type as ArchitectureNode['type'],
+            flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }),
+          )
+        }
+      }}
+      defaultEdgeOptions={{ type: 'smoothstep' }}
+      deleteKeyCode={['Delete', 'Backspace']}
+      fitView
+    >
+      <Background gap={21} size={1} variant={BackgroundVariant.Dots} />
+      <Controls position="bottom-left" showInteractive={false} />
+      <button
+        className="minimap-toggle"
+        aria-label={minimap ? 'Hide minimap' : 'Show minimap'}
+        onClick={() => setMinimap((value) => !value)}
+      >
+        {minimap ? 'Hide map' : 'Show map'}
+      </button>
+      {minimap && (
+        <MiniMap
+          pannable
+          zoomable
+          position="bottom-right"
+          nodeColor={(node) => {
+            const color = componentLibrary[(node as CanvasNode).data.spec.type].color
+            return (
+              { cyan: '#319eaa', violet: '#8062be', blue: '#4c76b7', amber: '#a98045', green: '#459075' }[
+                color
+              ] ?? '#617893'
+            )
+          }}
+        />
+      )}
+    </ReactFlow>
+  )
 }

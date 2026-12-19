@@ -7,7 +7,10 @@ import type { Metrics } from '@scalelab/engine'
 
 use([LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 
-export interface Sample { time: number; metrics: Metrics }
+export interface Sample {
+  time: number
+  metrics: Metrics
+}
 
 export default function Charts({ samples, light }: { samples: Sample[]; light: boolean }) {
   const host = useRef<HTMLDivElement>(null)
@@ -18,7 +21,11 @@ export default function Charts({ samples, light }: { samples: Sample[]; light: b
     chart.current = instance
     const observer = new ResizeObserver(() => instance.resize())
     observer.observe(host.current)
-    return () => { observer.disconnect(); instance.dispose(); chart.current = undefined }
+    return () => {
+      observer.disconnect()
+      instance.dispose()
+      chart.current = undefined
+    }
   }, [])
   useEffect(() => {
     const label = light ? '#56617a' : '#a1adc1'
@@ -31,15 +38,43 @@ export default function Charts({ samples, light }: { samples: Sample[]; light: b
       grid: { top: 44, left: 55, right: 55, bottom: 32 },
       xAxis: { type: 'value', name: 's', axisLabel: { color: label } },
       yAxis: [
-        { type: 'value', name: 'req/s', axisLabel: { color: label }, splitLine: { lineStyle: { color: grid } } },
+        {
+          type: 'value',
+          name: 'req/s',
+          axisLabel: { color: label },
+          splitLine: { lineStyle: { color: grid } },
+        },
         { type: 'value', name: 'ms', axisLabel: { color: label }, splitLine: { show: false } },
       ],
       series: [
-        { name: 'Ingress', type: 'line', showSymbol: false, data: samples.map(sample => [sample.time / 1000, sample.metrics.incomingRps]) },
-        { name: 'Goodput', type: 'line', showSymbol: false, data: samples.map(sample => [sample.time / 1000, sample.metrics.throughput]) },
-        { name: 'P95 latency', type: 'line', yAxisIndex: 1, showSymbol: false, data: samples.map(sample => [sample.time / 1000, sample.metrics.p95Ms]) },
+        {
+          name: 'Ingress',
+          type: 'line',
+          showSymbol: false,
+          data: samples.map((sample) => [sample.time / 1000, sample.metrics.incomingRps]),
+        },
+        {
+          name: 'Goodput',
+          type: 'line',
+          showSymbol: false,
+          data: samples.map((sample) => [sample.time / 1000, sample.metrics.throughput]),
+        },
+        {
+          name: 'P95 latency',
+          type: 'line',
+          yAxisIndex: 1,
+          showSymbol: false,
+          data: samples.map((sample) => [sample.time / 1000, sample.metrics.p95Ms]),
+        },
       ],
     })
   }, [samples, light])
-  return <div ref={host} className="chart" role="img" aria-label="Cumulative incoming rate, successful throughput, and P95 latency over virtual time" />
+  return (
+    <div
+      ref={host}
+      className="chart"
+      role="img"
+      aria-label="Cumulative incoming rate, successful throughput, and P95 latency over virtual time"
+    />
+  )
 }

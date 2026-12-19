@@ -2,9 +2,11 @@ import { expect, test } from '@playwright/test'
 
 test('production worker runs, replays, traces, and compares architectures', async ({ page }) => {
   const failures: string[] = []
-  page.on('pageerror', error => failures.push(error.message))
-  page.on('response', response => { if (response.status() >= 400) failures.push(response.url()) })
-  page.on('request', request => {
+  page.on('pageerror', (error) => failures.push(error.message))
+  page.on('response', (response) => {
+    if (response.status() >= 400) failures.push(response.url())
+  })
+  page.on('request', (request) => {
     if (!request.url().startsWith('http://127.0.0.1:4173/')) failures.push(request.url())
   })
   await page.goto('/')
@@ -80,7 +82,11 @@ test('edits persist, JSON is validated, and theme survives reload', async ({ pag
   await expect(page.getByLabel('Project name')).toHaveValue('Browser regression')
   await expect(page.getByRole('button', { name: 'Switch to dark theme' })).toBeVisible()
   const file = page.getByLabel('Import scenario file')
-  await file.setInputFiles({ name: 'invalid.json', mimeType: 'application/json', buffer: Buffer.from('{bad') })
+  await file.setInputFiles({
+    name: 'invalid.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from('{bad'),
+  })
   await expect(page.getByRole('status').filter({ hasText: 'Scenario is not valid JSON' })).toBeVisible()
   await page.getByRole('button', { name: 'Scenario JSON' }).click()
   await expect(page.getByRole('dialog', { name: /Scenario JSON/ })).toBeVisible()

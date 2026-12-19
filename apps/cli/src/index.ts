@@ -25,12 +25,14 @@ async function main(args: string[]) {
   }
   const result = runScenario(scenario)
   const invariants = checkInvariants(scenario, result)
-  const pass = result.state === 'finished' && invariants.every(rule => rule.pass)
-  console.log(JSON.stringify({ scenario: scenario.name, seed: scenario.seed, pass, result, invariants }, null, 2))
+  const pass = result.state === 'finished' && invariants.every((rule) => rule.pass)
+  console.log(
+    JSON.stringify({ scenario: scenario.name, seed: scenario.seed, pass, result, invariants }, null, 2),
+  )
   if (!pass) process.exitCode = 1
 }
 
-main(process.argv.slice(2)).catch(error => {
+main(process.argv.slice(2)).catch((error) => {
   console.error(error instanceof Error ? error.message : String(error))
   process.exitCode = 2
 })

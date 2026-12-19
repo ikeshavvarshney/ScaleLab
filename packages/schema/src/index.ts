@@ -1,8 +1,16 @@
 import { z } from 'zod'
 
 export const limits = {
-  bytes: 512_000, nodes: 60, edges: 180, faults: 120, events: 500_000,
-  durationMs: 300_000, rate: 10_000, history: 2_000, traces: 1_000, requests: 100_000,
+  bytes: 512_000,
+  nodes: 60,
+  edges: 180,
+  faults: 120,
+  events: 500_000,
+  durationMs: 300_000,
+  rate: 10_000,
+  history: 2_000,
+  traces: 1_000,
+  requests: 100_000,
 } as const
 
 const integer = (min: number, max: number) => z.number().int().min(min).max(max)
@@ -18,43 +26,97 @@ const service = {
   capacity: integer(1, 256),
   queue: integer(0, 5_000),
 }
-const autoscaling = z.object({
-  minimum: integer(1, 32),
-  maximum: integer(1, 32),
-  target: z.number().min(0.1).max(1),
-  periodMs: integer(25, 60_000),
-  cooldownMs: integer(0, 60_000),
-}).strict()
+const autoscaling = z
+  .object({
+    minimum: integer(1, 32),
+    maximum: integer(1, 32),
+    target: z.number().min(0.1).max(1),
+    periodMs: integer(25, 60_000),
+    cooldownMs: integer(0, 60_000),
+  })
+  .strict()
 export const nodeSchema = z.discriminatedUnion('type', [
-  base.extend({ type: z.literal('traffic'), rate: integer(1, limits.rate),
-    pattern: z.enum(['constant', 'burst', 'ramp']), readRatio: probability,
-    timeoutMs: integer(1, 60_000), keySpace: integer(1, 10_000),
-    payloadBytes: integer(1, 1_000_000).optional() }).strict(),
-  base.extend({ type: z.literal('balancer'),
-    strategy: z.enum(['round-robin', 'least-connections', 'random']),
-    healthAware: z.boolean() }).strict(),
-  base.extend({ type: z.literal('gateway'), rate: integer(1, limits.rate),
-    burst: integer(1, limits.rate) }).strict(),
-  base.extend({ type: z.literal('app'), ...service, serviceMs: integer(1, 60_000),
-    instances: integer(1, 32), autoscaling: autoscaling.optional() }).strict(),
-  base.extend({ type: z.literal('database'), ...service, readMs: integer(1, 60_000),
-    writeMs: integer(1, 60_000), maxRps: integer(0, limits.rate) }).strict(),
-  base.extend({ type: z.literal('replica'), ...service, primary: identifier,
-    readMs: integer(1, 60_000), lagMs: integer(0, 60_000) }).strict(),
-  base.extend({ type: z.literal('cache'), entries: integer(1, 10_000),
-    ttlMs: integer(1, limits.durationMs), lookupMs: integer(1, 60_000) }).strict(),
-  base.extend({ type: z.literal('queue'), backlog: integer(1, 5_000),
-    retries: integer(0, 8), retryMs: integer(1, 60_000) }).strict(),
-  base.extend({ type: z.literal('worker'), capacity: integer(1, 256),
-    serviceMs: integer(1, 60_000) }).strict(),
+  base
+    .extend({
+      type: z.literal('traffic'),
+      rate: integer(1, limits.rate),
+      pattern: z.enum(['constant', 'burst', 'ramp']),
+      readRatio: probability,
+      timeoutMs: integer(1, 60_000),
+      keySpace: integer(1, 10_000),
+      payloadBytes: integer(1, 1_000_000).optional(),
+    })
+    .strict(),
+  base
+    .extend({
+      type: z.literal('balancer'),
+      strategy: z.enum(['round-robin', 'least-connections', 'random']),
+      healthAware: z.boolean(),
+    })
+    .strict(),
+  base
+    .extend({ type: z.literal('gateway'), rate: integer(1, limits.rate), burst: integer(1, limits.rate) })
+    .strict(),
+  base
+    .extend({
+      type: z.literal('app'),
+      ...service,
+      serviceMs: integer(1, 60_000),
+      instances: integer(1, 32),
+      autoscaling: autoscaling.optional(),
+    })
+    .strict(),
+  base
+    .extend({
+      type: z.literal('database'),
+      ...service,
+      readMs: integer(1, 60_000),
+      writeMs: integer(1, 60_000),
+      maxRps: integer(0, limits.rate),
+    })
+    .strict(),
+  base
+    .extend({
+      type: z.literal('replica'),
+      ...service,
+      primary: identifier,
+      readMs: integer(1, 60_000),
+      lagMs: integer(0, 60_000),
+    })
+    .strict(),
+  base
+    .extend({
+      type: z.literal('cache'),
+      entries: integer(1, 10_000),
+      ttlMs: integer(1, limits.durationMs),
+      lookupMs: integer(1, 60_000),
+    })
+    .strict(),
+  base
+    .extend({
+      type: z.literal('queue'),
+      backlog: integer(1, 5_000),
+      retries: integer(0, 8),
+      retryMs: integer(1, 60_000),
+    })
+    .strict(),
+  base
+    .extend({ type: z.literal('worker'), capacity: integer(1, 256), serviceMs: integer(1, 60_000) })
+    .strict(),
 ])
 export type ArchitectureNode = z.infer<typeof nodeSchema>
 
-export const edgeSchema = z.object({
-  id: identifier, source: identifier, target: identifier,
-  latencyMs: integer(0, 60_000), jitterMs: integer(0, 60_000), loss: probability,
-  bandwidthKbps: integer(0, 10_000_000).optional(),
-}).strict()
+export const edgeSchema = z
+  .object({
+    id: identifier,
+    source: identifier,
+    target: identifier,
+    latencyMs: integer(0, 60_000),
+    jitterMs: integer(0, 60_000),
+    loss: probability,
+    bandwidthKbps: integer(0, 10_000_000).optional(),
+  })
+  .strict()
 export type Link = z.infer<typeof edgeSchema>
 
 const faultBase = z.object({ atMs: integer(0, limits.durationMs), target: identifier })
@@ -67,98 +129,133 @@ const faultSchema = z.discriminatedUnion('kind', [
 ])
 export type Fault = z.infer<typeof faultSchema>
 
-export const invariantSchema = z.object({
-  metric: z.enum(['succeeded', 'failed', 'pending', 'timeouts', 'p95Ms', 'errorRate']),
-  operator: z.enum(['>=', '<=', '==']),
-  value: z.number().min(0).max(Number.MAX_SAFE_INTEGER),
-}).strict()
-
-export const scenarioSchema = z.object({
-  version: z.literal(1),
-  name: z.string().trim().min(1).max(96),
-  description: z.string().max(1_000).optional(),
-  experiments: z.array(z.string().max(240)).max(12).optional(),
-  seed: integer(0, 0xffff_ffff),
-  durationMs: integer(1, limits.durationMs),
-  eventBudget: integer(1, limits.events),
-  nodes: z.array(nodeSchema).min(2).max(limits.nodes),
-  edges: z.array(edgeSchema).min(1).max(limits.edges),
-  faults: z.array(faultSchema).max(limits.faults),
-  invariants: z.array(invariantSchema).max(30).optional(),
-}).strict().superRefine((scenario, context) => {
-  const issue = (path: (string | number)[], message: string) =>
-    context.addIssue({ code: 'custom', path, message })
-  const nodes = new Map(scenario.nodes.map(node => [node.id, node]))
-  const edges = new Map(scenario.edges.map(edge => [edge.id, edge]))
-  if (nodes.size !== scenario.nodes.length) issue(['nodes'], 'Component IDs must be unique')
-  if (edges.size !== scenario.edges.length) issue(['edges'], 'Link IDs must be unique')
-  if (scenario.edges.some(edge => nodes.has(edge.id))) issue(['edges'], 'Link and component IDs must be distinct')
-  const connections = new Map<string, string[]>()
-  const traffic = scenario.nodes.filter(node => node.type === 'traffic')
-  if (!traffic.length) issue(['nodes'], 'Add a traffic generator')
-
-  scenario.edges.forEach((edge, index) => {
-    const source = nodes.get(edge.source)
-    const target = nodes.get(edge.target)
-    if (!source || !target) return issue(['edges', index], 'Link endpoints must exist')
-    if (source.type === 'database' || source.type === 'replica' || source.type === 'worker' || target.type === 'traffic') {
-      issue(['edges', index], 'Databases and workers terminate paths and traffic generators start them')
-    }
-    if ((source.type === 'queue') !== (target.type === 'worker')) {
-      issue(['edges', index], 'Message queues connect directly to a background worker, and only queues feed workers')
-    }
-    const targets = connections.get(edge.source) ?? []
-    if (targets.includes(edge.target)) issue(['edges', index], 'A connection already exists between these components')
-    targets.push(edge.target)
-    connections.set(edge.source, targets)
+export const invariantSchema = z
+  .object({
+    metric: z.enum(['succeeded', 'failed', 'pending', 'timeouts', 'p95Ms', 'errorRate']),
+    operator: z.enum(['>=', '<=', '==']),
+    value: z.number().min(0).max(Number.MAX_SAFE_INTEGER),
   })
+  .strict()
 
-  const active = new Set<string>()
-  const visited = new Set<string>()
-  function visit(id: string) {
-    if (active.has(id)) return issue(['edges'], 'Architecture contains a cycle')
-    if (visited.has(id)) return
-    active.add(id)
-    connections.get(id)?.forEach(visit)
-    active.delete(id)
-    visited.add(id)
-  }
-
-  traffic.forEach(node => visit(node.id))
-  for (const node of scenario.nodes) {
-    if (!visited.has(node.id)) issue(['nodes'], `${node.name} is disconnected from traffic`)
-    const outgoing = connections.get(node.id)?.length ?? 0
-    if (['traffic', 'balancer', 'cache', 'gateway', 'queue'].includes(node.type) && outgoing === 0) {
-      issue(['edges'], `${node.name} needs a downstream connection`)
-    }
-    if (outgoing > 1 && !['balancer'].includes(node.type)) {
-      issue(['edges'], `${node.name} can have only one downstream connection. Add a load balancer to branch`)
-    }
-    if (node.type === 'app' && node.autoscaling &&
-        (node.autoscaling.minimum > node.instances || node.autoscaling.maximum < node.instances)) {
-      issue(['nodes', scenario.nodes.indexOf(node), 'autoscaling'], 'Initial instances must lie within the autoscaling bounds')
-    }
-    if (node.type === 'replica' && nodes.get(node.primary)?.type !== 'database') {
-      issue(['nodes', scenario.nodes.indexOf(node), 'primary'], 'A replica needs an existing primary database')
-    }
-  }
-  scenario.faults.forEach((fault, index) => {
-    const node = nodes.get(fault.target)
-    const valid = fault.kind === 'scale' ? node?.type === 'app'
-      : fault.kind === 'traffic' ? node?.type === 'traffic'
-      : fault.kind === 'up' || fault.kind === 'down' ? node && node.type !== 'traffic'
-      : edges.has(fault.target)
-    if (!valid) issue(['faults', index, 'target'], 'Select a target that supports this fault')
-    if (fault.atMs > scenario.durationMs) issue(['faults', index, 'atMs'], 'Fault lies after the simulation ends')
+export const scenarioSchema = z
+  .object({
+    version: z.literal(1),
+    name: z.string().trim().min(1).max(96),
+    description: z.string().max(1_000).optional(),
+    experiments: z.array(z.string().max(240)).max(12).optional(),
+    seed: integer(0, 0xffff_ffff),
+    durationMs: integer(1, limits.durationMs),
+    eventBudget: integer(1, limits.events),
+    nodes: z.array(nodeSchema).min(2).max(limits.nodes),
+    edges: z.array(edgeSchema).min(1).max(limits.edges),
+    faults: z.array(faultSchema).max(limits.faults),
+    invariants: z.array(invariantSchema).max(30).optional(),
   })
-})
+  .strict()
+  .superRefine((scenario, context) => {
+    const issue = (path: (string | number)[], message: string) =>
+      context.addIssue({ code: 'custom', path, message })
+    const nodes = new Map(scenario.nodes.map((node) => [node.id, node]))
+    const edges = new Map(scenario.edges.map((edge) => [edge.id, edge]))
+    if (nodes.size !== scenario.nodes.length) issue(['nodes'], 'Component IDs must be unique')
+    if (edges.size !== scenario.edges.length) issue(['edges'], 'Link IDs must be unique')
+    if (scenario.edges.some((edge) => nodes.has(edge.id)))
+      issue(['edges'], 'Link and component IDs must be distinct')
+    const connections = new Map<string, string[]>()
+    const traffic = scenario.nodes.filter((node) => node.type === 'traffic')
+    if (!traffic.length) issue(['nodes'], 'Add a traffic generator')
+
+    scenario.edges.forEach((edge, index) => {
+      const source = nodes.get(edge.source)
+      const target = nodes.get(edge.target)
+      if (!source || !target) return issue(['edges', index], 'Link endpoints must exist')
+      if (
+        source.type === 'database' ||
+        source.type === 'replica' ||
+        source.type === 'worker' ||
+        target.type === 'traffic'
+      ) {
+        issue(['edges', index], 'Databases and workers terminate paths and traffic generators start them')
+      }
+      if ((source.type === 'queue') !== (target.type === 'worker')) {
+        issue(
+          ['edges', index],
+          'Message queues connect directly to a background worker, and only queues feed workers',
+        )
+      }
+      const targets = connections.get(edge.source) ?? []
+      if (targets.includes(edge.target))
+        issue(['edges', index], 'A connection already exists between these components')
+      targets.push(edge.target)
+      connections.set(edge.source, targets)
+    })
+
+    const active = new Set<string>()
+    const visited = new Set<string>()
+    function visit(id: string) {
+      if (active.has(id)) return issue(['edges'], 'Architecture contains a cycle')
+      if (visited.has(id)) return
+      active.add(id)
+      connections.get(id)?.forEach(visit)
+      active.delete(id)
+      visited.add(id)
+    }
+
+    traffic.forEach((node) => visit(node.id))
+    for (const node of scenario.nodes) {
+      if (!visited.has(node.id)) issue(['nodes'], `${node.name} is disconnected from traffic`)
+      const outgoing = connections.get(node.id)?.length ?? 0
+      if (['traffic', 'balancer', 'cache', 'gateway', 'queue'].includes(node.type) && outgoing === 0) {
+        issue(['edges'], `${node.name} needs a downstream connection`)
+      }
+      if (outgoing > 1 && !['balancer'].includes(node.type)) {
+        issue(
+          ['edges'],
+          `${node.name} can have only one downstream connection. Add a load balancer to branch`,
+        )
+      }
+      if (
+        node.type === 'app' &&
+        node.autoscaling &&
+        (node.autoscaling.minimum > node.instances || node.autoscaling.maximum < node.instances)
+      ) {
+        issue(
+          ['nodes', scenario.nodes.indexOf(node), 'autoscaling'],
+          'Initial instances must lie within the autoscaling bounds',
+        )
+      }
+      if (node.type === 'replica' && nodes.get(node.primary)?.type !== 'database') {
+        issue(
+          ['nodes', scenario.nodes.indexOf(node), 'primary'],
+          'A replica needs an existing primary database',
+        )
+      }
+    }
+    scenario.faults.forEach((fault, index) => {
+      const node = nodes.get(fault.target)
+      const valid =
+        fault.kind === 'scale'
+          ? node?.type === 'app'
+          : fault.kind === 'traffic'
+            ? node?.type === 'traffic'
+            : fault.kind === 'up' || fault.kind === 'down'
+              ? node && node.type !== 'traffic'
+              : edges.has(fault.target)
+      if (!valid) issue(['faults', index, 'target'], 'Select a target that supports this fault')
+      if (fault.atMs > scenario.durationMs)
+        issue(['faults', index, 'atMs'], 'Fault lies after the simulation ends')
+    })
+  })
 export type Scenario = z.infer<typeof scenarioSchema>
 
 export function parseScenario(input: unknown): Scenario {
   const parsed = scenarioSchema.safeParse(input)
   if (!parsed.success) {
-    throw new Error(parsed.error.issues.map(issue =>
-      `${issue.path.join('.') || 'scenario'}: ${issue.message}`).join('\n'))
+    throw new Error(
+      parsed.error.issues
+        .map((issue) => `${issue.path.join('.') || 'scenario'}: ${issue.message}`)
+        .join('\n'),
+    )
   }
   return parsed.data
 }
