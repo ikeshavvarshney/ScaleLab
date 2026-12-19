@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ReactFlowProvider } from '@xyflow/react'
-import { ArrowDownToLine, ArrowUpFromLine, AudioLines, Braces, Check, ChevronDown, CircleHelp,
+import { ArrowDownToLine, ArrowUpFromLine, AudioLines, Braces, Check, CircleHelp,
   Clock3, Code2, Database, FolderOpen, GitCompareArrows, Layers3, Moon, Pause, Play, Plus, Redo2,
-  RotateCcw, Save, ScanLine, Search, Settings2, SkipForward, Sun, Undo2, X, Zap } from 'lucide-react'
+  RotateCcw, Save, ScanLine, Search, Settings2, SkipForward, Square, Sun, Undo2, X, Zap } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { importScenario, limits, parseScenario } from '@scalelab/schema'
 import type { ArchitectureNode, Fault, Scenario } from '@scalelab/schema'
 import type { Checkpoint, EngineView, Failure, Trace } from '@scalelab/engine'
 import { addCatalogCache, component, example, exampleNames, link } from '../../../scenarios/catalog'
 import { Canvas, componentLibrary } from './canvas'
-import { CompareDialog, FaultDialog, JsonDialog, failureOptions } from './dialogs'
+import { CompareDialog, FaultDialog, RegressionRules, failureOptions } from './dialogs'
 import { Inspector, NumberField } from './inspector'
 import { MetricsBar, Observability } from './observability'
 import type { Sample } from './charts'
@@ -22,10 +22,19 @@ type Pane = 'components' | 'examples' | 'projects'
 type Dialog = 'faults' | 'json' | 'compare' | 'settings' | 'help' | 'minimize'
 const quiet: string[] = []
 const emptyMetrics: EngineView['components'] = []
+const JsonDialog = lazy(() => import('./json-dialog'))
 
 function preference() {
   try { return localStorage.getItem('scalelab-theme') === 'light' ? 'light' : 'dark' }
   catch { return 'dark' }
+}
+
+function simulationSignature(scenario: Scenario) {
+  return JSON.stringify({
+    seed: scenario.seed, durationMs: scenario.durationMs, eventBudget: scenario.eventBudget,
+    faults: scenario.faults, edges: scenario.edges,
+    nodes: scenario.nodes.map(node => ({ ...node, name: '', x: 0, y: 0 })),
+  })
 }
 
 export function App() {
@@ -42,6 +51,7 @@ export function App() {
   const [trace, setTrace] = useState<Trace>()
   const [samples, setSamples] = useState<Sample[]>([])
   const [playing, setPlaying] = useState(false)
+  const [stopped, setStopped] = useState(false)
   const [activeLinks, setActiveLinks] = useState<string[]>(quiet)
   const [speed, setSpeed] = useState(2)
   const [status, setStatus] = useState('Loading draft')
@@ -53,8 +63,11 @@ export function App() {
   const [failure, setFailure] = useState<Failure>('offline')
   const [minimized, setMinimized] = useState<{ scenario: Scenario; attempts: number; localMinimum: boolean }>()
   const [busy, setBusy] = useState(false)
+  const [analysisError, setAnalysisError] = useState('')
   const worker = useRef<Worker>(null)
+  const analysisWorker = useRef<Worker>(null)
   const checkpoint = useRef<Checkpoint>(null)
+  const loadedSignature = useRef<string>(null)
   const previousView = useRef<EngineView>(null)
   const [bookmark, setBookmark] = useState<Checkpoint>()
   const file = useRef<HTMLInputElement>(null)
@@ -81,6 +94,7 @@ export function App() {
           checkpoint.current = data.checkpoint
           setView(data.view)
           setPlaying(data.playing)
+          setStopped(data.stopped)
           setSamples(previous => {
             if (!data.view.time) return []
             const retained = previous.filter(sample => sample.time < data.view.time)
@@ -91,8 +105,8 @@ export function App() {
           setTrace(data.trace)
           if (!data.trace) setNotice('Request is outside the retained trace window or does not exist.')
           break
-        case 'comparison': setComparison(data); setBusy(false); break
-        case 'minimized': setMinimized(data); setBusy(false); break
+        case 'comparison':
+        case 'minimized': break
         case 'error': setNotice(data.message); setBusy(false); break
       }
     }
@@ -101,7 +115,7 @@ export function App() {
       setPlaying(false)
       setBusy(false)
     }
-    return () => instance.terminate()
+    return () => { instance.terminate(); analysisWorker.current?.terminate() }
   }, [])
 
   useEffect(() => {
@@ -118,10 +132,19 @@ export function App() {
   }, [open])
 
   useEffect(() => {
+    if (validation.data) {
+      const signature = simulationSignature(validation.data)
+      if (signature === loadedSignature.current) return
+      loadedSignature.current = signature
+      send({ type: 'load', scenario: validation.data })
+    } else {
+      loadedSignature.current = null
+      send({ type: 'pause' })
+      setView(undefined)
+      setSamples([])
+    }
     setTrace(undefined)
     setBookmark(undefined)
-    if (validation.data) send({ type: 'load', scenario: validation.data })
-    else { send({ type: 'pause' }); setView(undefined); setSamples([]) }
   }, [validation, send])
 
   useEffect(() => {
@@ -148,10 +171,10 @@ export function App() {
     if (!validation.data) return
     if (playing) send({ type: 'pause' })
     else {
-      if (view?.state === 'finished' || view?.state === 'budget') send({ type: 'reset' })
+      if (stopped || view?.state === 'finished' || view?.state === 'budget') send({ type: 'reset' })
       send({ type: 'play' })
     }
-  }, [playing, send, validation, view?.state])
+  }, [playing, send, stopped, validation, view?.state])
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -172,6 +195,7 @@ export function App() {
   const metric = view?.components.find(item => item.id === selected)
   const refreshProjects = () => projects.list().then(setSaved).catch(() => setNotice('Local projects are unavailable. Export a JSON backup.'))
   const openProject = (value: Scenario) => {
+    loadedSignature.current = null
     open(value)
     select(value.nodes.find(node => node.type === 'traffic')?.id)
     setHighlighted(quiet)
@@ -218,7 +242,35 @@ export function App() {
     edges: current.edges.map(item => item.id === selected ? { ...item, ...patch } : item),
   }))
   const openFault = (kind?: Fault['kind']) => { setFaultKind(kind); setDialog('faults') }
-  const close = () => setDialog(undefined)
+  const close = () => {
+    analysisWorker.current?.terminate()
+    analysisWorker.current = null
+    setBusy(false)
+    setAnalysisError('')
+    setDialog(undefined)
+  }
+  const analyze = (command: Extract<WorkerCommand, { type: 'compare' | 'minimize' }>) => {
+    analysisWorker.current?.terminate()
+    setBusy(true)
+    setAnalysisError('')
+    const instance = new Worker(new URL('./simulation.worker.ts', import.meta.url), { type: 'module' })
+    analysisWorker.current = instance
+    const done = () => {
+      instance.terminate()
+      analysisWorker.current = null
+      setBusy(false)
+    }
+    instance.onmessage = ({ data }: MessageEvent<WorkerUpdate>) => {
+      switch (data.type) {
+        case 'comparison': setComparison(data); done(); break
+        case 'minimized': setMinimized(data); done(); break
+        case 'error': setAnalysisError(data.message); done(); break
+        default: break
+      }
+    }
+    instance.onerror = () => { setAnalysisError('The analysis worker failed. Try the run again.'); done() }
+    instance.postMessage(command)
+  }
   const highlight = (ids: string[]) => { setHighlighted(ids); if (ids.length === 1) select(ids[0]) }
   const projectFileName = `${scenario.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'scenario'}.json`
   const saveNamed = () => {
@@ -239,7 +291,7 @@ export function App() {
           const name = event.currentTarget.value.trim()
           if (name && name !== scenario.name) edit(current => ({ ...current, name }))
           else event.currentTarget.value = scenario.name
-        }} /><ChevronDown size={13} /></div>
+        }} /></div>
       <span className="save-status" title={status}><Check size={13} />{status}</span>
       <div className="top-actions">
         <IconButton label="Undo" onClick={undo} disabled={!past.length}><Undo2 size={17} /></IconButton>
@@ -310,9 +362,10 @@ export function App() {
         <div className="runbar">
           <Button className="primary run-button" onClick={run} disabled={!validation.data}>
             {playing ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" />}
-            {playing ? 'Pause' : view?.state === 'finished' || view?.state === 'budget' ? 'Run again' : view?.processed ? 'Resume' : 'Run'}
+            {playing ? 'Pause' : stopped || view?.state === 'finished' || view?.state === 'budget' ? 'Run again' : view?.processed ? 'Resume' : 'Run'}
           </Button>
           <IconButton label="Step one event" disabled={!validation.data} onClick={() => send({ type: 'step' })}><SkipForward size={16} /></IconButton>
+          <IconButton label="Stop simulation" disabled={!validation.data || stopped || !playing} onClick={() => send({ type: 'stop' })}><Square size={14} /></IconButton>
           <IconButton label="Reset simulation" disabled={!validation.data} onClick={() => send({ type: 'reset' })}><RotateCcw size={15} /></IconButton>
           <select className="speed" aria-label="Simulation speed" value={speed} onChange={event => setSpeed(Number(event.target.value))}>
             {[0.25, 0.5, 1, 2, 4, 8].map(value => <option key={value} value={value}>{value}×</option>)}
@@ -357,7 +410,7 @@ export function App() {
         }} />
     </div>
 
-    <footer className="statusbar"><span><AudioLines size={14} />{!validation.data ? 'Invalid architecture' : playing ? 'Running'
+    <footer className="statusbar"><span><AudioLines size={14} />{!validation.data ? 'Invalid architecture' : playing ? 'Running' : stopped ? 'Stopped'
       : view?.state === 'budget' ? 'Resource limit reached' : view?.state === 'finished' ? 'Run complete' : view?.processed ? 'Paused' : 'Ready'}</span>
       <span className="status-center">Simulated measurements · deterministic seed <b>{scenario.seed}</b></span>
       <span><Database size={13} />Browser only</span></footer>
@@ -369,15 +422,17 @@ export function App() {
       defaultKind={faultKind} close={close}
       add={fault => { edit(current => ({ ...current, faults: [...current.faults, fault] })); close(); setNotice('Fault scheduled. Run to observe its effect.') }}
       remove={index => edit(current => ({ ...current, faults: current.faults.filter((_, position) => position !== index) }))} />}
-    {dialog === 'json' && <JsonDialog scenario={scenario} close={close} open={openProject} />}
-    {dialog === 'compare' && <CompareDialog baseline={baseline} result={comparison} busy={busy} close={close}
+    {dialog === 'json' && <Suspense fallback={<Modal title="Scenario JSON" onClose={close}>Loading editor</Modal>}>
+      <JsonDialog scenario={scenario} close={close} open={openProject} />
+    </Suspense>}
+    {dialog === 'compare' && <CompareDialog baseline={baseline} result={comparison} busy={busy} error={analysisError} close={close}
       pin={() => {
         if (!validation.data) { setNotice(validation.error); return }
         setBaseline(validation.data); setComparison(undefined); close(); setNotice('Baseline pinned. Edit the architecture and open Compare again.')
       }}
       run={() => {
-        if (!baseline || !validation.data) { setNotice(validation.error); return }
-        setBusy(true); send({ type: 'compare', baseline, candidate: validation.data })
+        if (!baseline || !validation.data) { setAnalysisError(validation.error); return }
+        analyze({ type: 'compare', baseline, candidate: validation.data })
       }} />}
     {dialog === 'settings' && <Modal title="Simulation settings" onClose={close}>
       <div className="form-grid">
@@ -385,6 +440,8 @@ export function App() {
         <NumberField label="Seed" value={scenario.seed} min={0} max={0xffff_ffff} set={seed => edit(current => ({ ...current, seed }))} />
         <NumberField label="Event budget" value={scenario.eventBudget} min={1} max={limits.events} set={eventBudget => edit(current => ({ ...current, eventBudget }))} />
       </div>
+      <RegressionRules scenario={scenario} view={validation.data ? view : undefined}
+        apply={invariants => edit(current => ({ ...current, invariants }))} />
       <div className="dialog-actions"><Button onClick={() => setDialog('minimize')}><Zap size={15} /> Minimize failure scenario</Button></div>
     </Modal>}
     {dialog === 'minimize' && <Modal title="Minimize failure scenario" onClose={close}>
@@ -392,8 +449,9 @@ export function App() {
       <label className="field"><span>Failure condition</span><select value={failure} onChange={event => { setFailure(event.target.value as Failure); setMinimized(undefined) }}>
         {failureOptions.map(option => <option key={option}>{option}</option>)}</select></label>
       <div className="dialog-actions"><Button className="primary" disabled={!validation.data || busy} onClick={() => {
-        if (validation.data) { setBusy(true); setMinimized(undefined); send({ type: 'minimize', scenario: validation.data, failure }) }
+        if (validation.data) { setMinimized(undefined); analyze({ type: 'minimize', scenario: validation.data, failure }) }
       }}>{busy ? 'Reducing…' : 'Reduce schedule'}</Button></div>
+      {analysisError && <p className="field-error" role="alert">{analysisError}</p>}
       {minimized && <><p className="dialog-copy">{minimized.scenario.faults.length} faults retained after {minimized.attempts} runs.
         {minimized.localMinimum ? ' Removing any single remaining fault breaks the selected condition.' : ' Reached the search limit.'}</p>
         <Button onClick={() => downloadJson(minimized.scenario, 'reduced-scenario.json')}>Export reduced scenario</Button></>}

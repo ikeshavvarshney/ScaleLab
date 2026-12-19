@@ -1,13 +1,11 @@
 import { useEffect, useRef } from 'react'
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import { X } from 'lucide-react'
-
-export function Button({ children, className = '', ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
-  return <button type="button" {...props} className={`button ${className}`}>{children}</button>
-}
+import { Button } from './components/ui/button'
+export { Button } from './components/ui/button'
 
 export function IconButton({ label, children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
-  return <Button {...props} className="icon-button" title={label} aria-label={label}>{children}</Button>
+  return <Button {...props} variant="icon" title={label} aria-label={label}>{children}</Button>
 }
 
 export function Modal({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {

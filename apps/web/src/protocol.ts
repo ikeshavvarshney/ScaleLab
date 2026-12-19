@@ -3,7 +3,7 @@ import type { Scenario } from '@scalelab/schema'
 
 export type WorkerCommand =
   | { type: 'load'; scenario: Scenario }
-  | { type: 'play' | 'pause' | 'step' | 'reset' }
+  | { type: 'play' | 'pause' | 'step' | 'stop' | 'reset' }
   | { type: 'speed'; value: number }
   | { type: 'seek'; time: number }
   | { type: 'restore'; checkpoint: Checkpoint }
@@ -12,7 +12,7 @@ export type WorkerCommand =
   | { type: 'minimize'; scenario: Scenario; failure: Failure }
 
 export type WorkerUpdate =
-  | { type: 'view'; view: EngineView; playing: boolean; checkpoint: Checkpoint }
+  | { type: 'view'; view: EngineView; playing: boolean; stopped: boolean; checkpoint: Checkpoint }
   | { type: 'trace'; trace?: Trace }
   | { type: 'comparison'; baseline: EngineView; variant: EngineView }
   | { type: 'minimized'; scenario: Scenario; attempts: number; localMinimum: boolean }

@@ -22,6 +22,7 @@ interface Request {
   ordinal: number
   sourceHash: number
   hops: number
+  bytes: number
   location?: string
   fills: { node: string; epoch: number; revision: number }[]
 }
@@ -31,6 +32,7 @@ interface Job {
   attempt: number
   ordinal: number
   sourceHash: number
+  bytes: number
 }
 
 interface NodeState {
@@ -78,6 +80,7 @@ interface LinkState {
   inFlight: number
   transferred: number
   dropped: number
+  nextTransmission: number
 }
 
 const trafficTick = 10
@@ -148,7 +151,7 @@ export class Simulation {
     for (const spec of this.scenario.edges) {
       const link: LinkState = {
         spec, hash: stableId(spec.id), partitioned: false, epoch: 0,
-        latencyMs: spec.latencyMs, loss: spec.loss, inFlight: 0, transferred: 0, dropped: 0,
+        latencyMs: spec.latencyMs, loss: spec.loss, inFlight: 0, transferred: 0, dropped: 0, nextTransmission: 0,
       }
       this.edges.set(spec.id, link)
       const list = this.downstream.get(spec.source) ?? []
@@ -344,7 +347,7 @@ export class Simulation {
       const key = Math.floor(randomUnit(this.scenario.seed, node.hash, ordinal, 2) * spec.keySpace)
       const request: Request = {
         trace: { id, kind, key, started: this.clock, outcome: 'pending', events: [] },
-        ordinal, sourceHash: node.hash, hops: 0, fills: [],
+        ordinal, sourceHash: node.hash, hops: 0, fills: [], bytes: spec.payloadBytes ?? 1024,
       }
       this.arrived++
       node.received++
@@ -408,7 +411,7 @@ export class Simulation {
     }
     const id = `${request.trace.id}:job`
     const job: Job = {
-      broker: broker.spec.id, attempt: 0, ordinal: request.ordinal, sourceHash: request.sourceHash,
+      broker: broker.spec.id, attempt: 0, ordinal: request.ordinal, sourceHash: request.sourceHash, bytes: request.bytes,
       trace: { id, parent: request.trace.id, kind: request.trace.kind, key: request.trace.key,
         started: this.clock, outcome: 'pending', events: [] },
     }
@@ -438,11 +441,11 @@ export class Simulation {
       return this.failJobAttempt(job, 'packet-loss', link.spec.id)
     }
     const jitter = Math.floor(sample(7) * (link.spec.jitterMs * 2 + 1)) - link.spec.jitterMs
-    const delay = Math.max(0, link.latencyMs + jitter)
+    const { delay, description } = this.transferTiming(link, job.bytes, jitter)
     link.transferred++
     link.inFlight++
     this.transit.set(job.trace.id, link)
-    this.record('transfer', link.spec.id, job, `Attempt ${job.attempt} · ${delay} ms`)
+    this.record('transfer', link.spec.id, job, `Attempt ${job.attempt} · ${description}`)
     this.schedule(this.clock + delay, { type: 'job-receive', job: job.trace.id, edge: link.spec.id, epoch: link.epoch })
   }
 
@@ -529,8 +532,8 @@ export class Simulation {
     }
     const jitter = Math.floor(this.sample(request, selected.hash, 5) * (selected.spec.jitterMs * 2 + 1))
       - selected.spec.jitterMs
-    const delay = Math.max(0, selected.latencyMs + jitter)
-    this.record('transfer', selected.spec.id, request, `${selected.spec.source} → ${selected.spec.target} · ${delay} ms`)
+    const { delay, description } = this.transferTiming(selected, request.bytes, jitter)
+    this.record('transfer', selected.spec.id, request, `${selected.spec.source} → ${selected.spec.target} · ${description}`)
     selected.inFlight++
     selected.transferred++
     request.location = selected.spec.id
@@ -538,6 +541,19 @@ export class Simulation {
     this.schedule(this.clock + delay, {
       type: 'receive', request: request.trace.id, edge: selected.spec.id, epoch: selected.epoch,
     })
+  }
+
+  private transferTiming(link: LinkState, bytes: number, jitter: number) {
+    const propagation = Math.max(0, link.latencyMs + jitter)
+    const bandwidth = link.spec.bandwidthKbps ?? 0
+    if (!bandwidth) return { delay: propagation, description: `${propagation} ms propagation` }
+    const waiting = Math.max(0, link.nextTransmission - this.clock)
+    const serialization = Math.ceil(bytes * 8 / bandwidth)
+    link.nextTransmission = this.clock + waiting + serialization
+    return {
+      delay: waiting + serialization + propagation,
+      description: `${waiting} ms link queue · ${serialization} ms serialization · ${propagation} ms propagation`,
+    }
   }
 
   private sample(request: Request, salt: number, purpose: number) {
@@ -814,6 +830,7 @@ export class Simulation {
         if (link && !link.partitioned) {
           link.epoch++
           link.partitioned = true
+          link.nextTransmission = this.clock
           for (const [id, current] of this.transit) {
             if (current !== link) continue
             link.dropped++

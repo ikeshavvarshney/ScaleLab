@@ -91,8 +91,7 @@ export function Canvas(props: CanvasProps) {
     minZoom={0.2} maxZoom={2.4} onNodesChange={onNodesChange} onConnect={onConnect}
     onNodeClick={(_, node) => select(node.id)} onEdgeClick={(_, edge) => select(edge.id)}
     onPaneClick={() => select()} onNodeDragStop={(_, node) => move(node.id, node.position.x, node.position.y)}
-    onEdgesDelete={items => remove(items.map(item => item.id))}
-    onNodesDelete={items => remove(items.map(item => item.id))}
+    onDelete={({ nodes, edges }) => remove([...nodes, ...edges].map(item => item.id))}
     onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' }}
     onDrop={event => {
       event.preventDefault()

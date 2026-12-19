@@ -1,10 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
-import { json } from '@codemirror/lang-json'
-import { EditorState } from '@codemirror/state'
-import { EditorView, keymap } from '@codemirror/view'
+import { useState } from 'react'
 import type { EngineView, Failure } from '@scalelab/engine'
-import { difference } from '@scalelab/engine'
-import { importScenario, limits } from '@scalelab/schema'
+import { checkInvariants, difference } from '@scalelab/engine'
+import { invariantSchema, limits } from '@scalelab/schema'
 import type { ArchitectureNode, Fault, Link, Scenario } from '@scalelab/schema'
 import { Button, Modal, number, percent } from './ui'
 import { NumberField } from './inspector'
@@ -64,56 +61,23 @@ export function FaultDialog({ scenario, time, node, edge, defaultKind, add, remo
   </Modal>
 }
 
-export function JsonDialog({ scenario, close, open }: {
-  scenario: Scenario; close: () => void; open: (scenario: Scenario) => void
-}) {
-  const host = useRef<HTMLDivElement>(null)
-  const view = useRef<EditorView>(null)
-  const [error, setError] = useState('')
-  useEffect(() => {
-    if (!host.current) return
-    const editor = new EditorView({
-      parent: host.current,
-      state: EditorState.create({
-        doc: JSON.stringify(scenario, null, 2),
-        extensions: [json(), keymap.of([]), EditorView.lineWrapping,
-          EditorView.contentAttributes.of({ 'aria-label': 'Scenario JSON' })],
-      }),
-    })
-    view.current = editor
-    return () => editor.destroy()
-  }, [scenario])
-  return <Modal title="Scenario JSON" onClose={close}>
-    <div className="json-editor" ref={host} />
-    {error && <pre className="field-error" role="alert">{error}</pre>}
-    <div className="dialog-actions">
-      <Button onClick={close}>Cancel</Button>
-      <Button className="primary" onClick={() => {
-        try {
-          open(importScenario(view.current?.state.doc.toString() ?? ''))
-          close()
-        } catch (error) {
-          setError(error instanceof Error ? error.message : String(error))
-        }
-      }}>Apply JSON</Button>
-    </div>
-  </Modal>
-}
-
-export function CompareDialog({ baseline, result, busy, pin, run, close }: {
+export function CompareDialog({ baseline, result, busy, error, pin, run, close }: {
   baseline?: Scenario; result?: { baseline: EngineView; variant: EngineView };
-  busy: boolean; pin: () => void; run: () => void; close: () => void;
+  busy: boolean; error: string; pin: () => void; run: () => void; close: () => void;
 }) {
   const metrics = [
-    ['Successful throughput', 'throughput'], ['P95 latency (ms)', 'p95Ms'],
+    ['Successful throughput', 'throughput'], ['Mean latency (ms)', 'averageMs'],
+    ['P50 latency (ms)', 'p50Ms'], ['P95 latency (ms)', 'p95Ms'],
     ['P99 latency (ms)', 'p99Ms'], ['Failed requests', 'failed'], ['Timed out', 'timeouts'],
     ['Pending requests', 'pending'], ['Cache hit ratio', 'cacheHitRatio'],
+    ['Stale replica reads', 'staleReads'], ['Failed background jobs', 'jobsFailed'],
   ] as const
   return <Modal title="Compare architectures" onClose={close}>
     <p className="dialog-copy">{baseline ? `Baseline: ${baseline.name}. The candidate inherits its traffic, seed, duration, and fault schedule.`
       : 'Pin the current architecture, change the candidate on the canvas, then compare both against the same workload.'}</p>
     <div className="dialog-actions"><Button onClick={pin} disabled={busy}>{baseline ? 'Replace baseline' : 'Pin current as baseline'}</Button>
       <Button className="primary" onClick={run} disabled={busy || !baseline}>{busy ? 'Comparing…' : 'Run comparison'}</Button></div>
+    {error && <pre className="field-error" role="alert">{error}</pre>}
     {result && <div className="comparison-result">
       {(result.baseline.state !== 'finished' || result.variant.state !== 'finished') &&
         <p className="field-error">A run exhausted its resource budget. These results are partial.</p>}
@@ -130,11 +94,52 @@ export function CompareDialog({ baseline, result, busy, pin, run, close }: {
         <tbody>{[...new Set([...result.baseline.components, ...result.variant.components].map(component => component.id))].map(id => {
           const a = result.baseline.components.find(component => component.id === id)
           const b = result.variant.components.find(component => component.id === id)
-          return <tr key={id}><th>{id}</th><td>{a ? percent(a.utilization) : '—'} → {b ? percent(b.utilization) : '—'}</td>
-            <td>{a?.peakQueue ?? '—'} → {b?.peakQueue ?? '—'}</td></tr>
+          const utilization = a && b && difference(a.utilization, b.utilization)
+          const queue = a && b && difference(a.peakQueue, b.peakQueue)
+          return <tr key={id}><th>{id}</th><td>{a ? percent(a.utilization) : '—'} → {b ? percent(b.utilization) : '—'}
+            {utilization && <small className="delta-detail">Δ {number.format(utilization.absolute * 100)} pp
+              {utilization.percentage === null ? '' : ` · ${number.format(utilization.percentage)}% relative`}</small>}</td>
+            <td>{a?.peakQueue ?? '—'} → {b?.peakQueue ?? '—'}
+              {queue && <small className="delta-detail">Δ {number.format(queue.absolute)}
+                {queue.percentage === null ? '' : ` · ${number.format(queue.percentage)}% relative`}</small>}</td></tr>
         })}</tbody></table>
     </div>}
   </Modal>
 }
 
 export const failureOptions: Failure[] = ['offline', 'partition', 'packet-loss', 'queue-full', 'timeout', 'unroutable', 'rate-limit', 'read-only']
+
+export function RegressionRules({ scenario, view, apply }: {
+  scenario: Scenario
+  view?: EngineView
+  apply: (rules: NonNullable<Scenario['invariants']>) => void
+}) {
+  const [metric, setMetric] = useState<NonNullable<Scenario['invariants']>[number]['metric']>('failed')
+  const [operator, setOperator] = useState<NonNullable<Scenario['invariants']>[number]['operator']>('==')
+  const [value, setValue] = useState(0)
+  const rules = scenario.invariants ?? []
+  const results = view?.state === 'finished' ? checkInvariants(scenario, view) : undefined
+  return <section className="regression-rules">
+    <h3>Regression assertions</h3>
+    <form className="form-grid" onSubmit={event => {
+      event.preventDefault()
+      apply([...rules, { metric, operator, value }])
+    }}>
+      <label className="field"><span>Metric</span><select value={metric} onChange={event => {
+        const next = invariantSchema.shape.metric.safeParse(event.target.value)
+        if (next.success) setMetric(next.data)
+      }}>{invariantSchema.shape.metric.options.map(option => <option key={option}>{option}</option>)}</select></label>
+      <label className="field"><span>Operator</span><select value={operator} onChange={event => {
+        const next = invariantSchema.shape.operator.safeParse(event.target.value)
+        if (next.success) setOperator(next.data)
+      }}>{invariantSchema.shape.operator.options.map(option => <option key={option}>{option}</option>)}</select></label>
+      <NumberField label="Expected value" value={value} min={0} max={Number.MAX_SAFE_INTEGER} step={0.001} set={setValue} />
+      <button type="submit" className="button" disabled={rules.length >= 30}>Add assertion</button>
+    </form>
+    <ul className="schedule-list">{rules.map((rule, index) => <li key={index}>
+      <span className="mono">{rule.metric} {rule.operator} {rule.value}</span>
+      {results && <span className={results[index].pass ? 'green' : 'error'}>{results[index].pass ? 'Pass' : 'Fail'} · observed {number.format(results[index].actual)}</span>}
+      <Button onClick={() => apply(rules.filter((_, position) => position !== index))}>Remove</Button>
+    </li>)}</ul>
+  </section>
+}

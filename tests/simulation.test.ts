@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import fc from 'fast-check'
 import { Simulation, checkInvariants, compareScenarios, difference, findings, minimizeFaults, runScenario } from '@scalelab/engine'
 import type { ArchitectureNode, Scenario } from '@scalelab/schema'
-import { component, example, exampleNames, link } from '../scenarios/catalog'
+import { addCatalogCache, component, example, exampleNames, link } from '../scenarios/catalog'
 
 const makeLink = (source: string, target: string, latencyMs = 0) => ({ ...link(source, target), latencyMs, jitterMs: 0 })
 const traffic = (rate: number, timeoutMs = 200): Extract<ArchitectureNode, { type: 'traffic' }> => ({
@@ -58,6 +58,18 @@ describe('request timing and accounting', () => {
     expect(result.components[1].utilization).toBeCloseTo(0.7)
   })
 
+  it('serializes simultaneous payloads on a bandwidth-limited link', () => {
+    const scenario = single(200)
+    scenario.nodes[0] = { ...traffic(200), payloadBytes: 1000 }
+    scenario.edges[0] = { ...scenario.edges[0], latencyMs: 2, bandwidthKbps: 1000 }
+    const simulation = detail(scenario)
+    expect(simulation.trace('t:1')).toMatchObject({ finished: 11 })
+    expect(simulation.trace('t:2')).toMatchObject({ finished: 19 })
+    expect(simulation.trace('t:2')?.events).toContainEqual(expect.objectContaining({
+      stage: 'transfer', detail: expect.stringContaining('8 ms link queue · 8 ms serialization'),
+    }))
+  })
+
   it('preserves conservation, bounds, and monotonic time across randomized inputs', () => {
     fc.assert(fc.property(
       fc.integer({ min: 10, max: 500 }), fc.integer({ min: 1, max: 70 }), fc.integer({ min: 0, max: 12 }),
@@ -77,6 +89,39 @@ describe('request timing and accounting', () => {
           lastTime = view.time
         }
         expect(instance.snapshot(false)).toEqual(runScenario(scenario))
+      },
+    ))
+  })
+
+  it('agrees with an independent FIFO recurrence for random service and queue settings', () => {
+    fc.assert(fc.property(fc.integer({ min: 1, max: 80 }), fc.integer({ min: 0, max: 10 }),
+      fc.integer({ min: 1, max: 30 }), (service, queue, ticks) => {
+        const durationMs = ticks * 10
+        const scenario = { ...single(100, service, queue), durationMs }
+        scenario.nodes[0] = traffic(100, 1000)
+        const finishQueue: number[] = []
+        const latencies: number[] = []
+        let rejected = 0
+        let pending = 0
+        for (let start = 0; start < durationMs; start += 10) {
+          while (finishQueue.length && finishQueue[0] <= start) finishQueue.shift()
+          if (finishQueue.length === queue + 1) {
+            rejected++
+            continue
+          }
+          const finish = Math.max(start, finishQueue.at(-1) ?? 0) + service
+          finishQueue.push(finish)
+          if (finish <= durationMs) latencies.push(finish - start)
+          else pending++
+        }
+        latencies.sort((first, second) => first - second)
+        const result = runScenario(scenario).metrics
+        expect(result).toMatchObject({
+          arrived: ticks, failed: rejected, succeeded: latencies.length, pending,
+          p50Ms: latencies[Math.ceil(latencies.length * 0.50) - 1] ?? 0,
+          p95Ms: latencies[Math.ceil(latencies.length * 0.95) - 1] ?? 0,
+          p99Ms: latencies[Math.ceil(latencies.length * 0.99) - 1] ?? 0,
+        })
       },
     ))
   })
@@ -126,6 +171,19 @@ describe('routing and component state', () => {
     expect(simulation.trace('t:2')).toMatchObject({ outcome: 'partition', finished: 10 })
     expect(simulation.trace('t:3')).toMatchObject({ outcome: 'success', finished: 41 })
     expect(simulation.snapshot().metrics.dropped).toBe(2)
+  })
+
+  it('applies changed latency and packet loss to subsequent transmissions only', () => {
+    const scenario = single()
+    const target = scenario.edges[0].id
+    scenario.edges[0].latencyMs = 15
+    scenario.faults = [{ kind: 'latency', target, atMs: 5, value: 2 },
+      { kind: 'loss', target, atMs: 15, value: 1 }, { kind: 'loss', target, atMs: 25, value: 0 }]
+    const simulation = detail(scenario)
+    expect(simulation.trace('t:1')).toMatchObject({ outcome: 'success', finished: 16 })
+    expect(simulation.trace('t:2')).toMatchObject({ outcome: 'success', finished: 13 })
+    expect(simulation.trace('t:3')).toMatchObject({ outcome: 'packet-loss', finished: 20 })
+    expect(simulation.trace('t:4')).toMatchObject({ outcome: 'success', finished: 33 })
   })
 
   it('admits queued work immediately on an instance scale-up', () => {
@@ -298,5 +356,22 @@ describe('reproducibility and analysis', () => {
       expect(result.state).toBe('finished')
       expect(checkInvariants(scenario, result).every(rule => rule.pass)).toBe(true)
     })
+  })
+
+  it('shows the flash sale bottleneck move from checkout to the database and improve with caching', () => {
+    const base = example()
+    const scaled = {
+      ...base,
+      nodes: base.nodes.map(node => node.type === 'app' ? { ...node, instances: 2 } : node),
+    }
+    const first = runScenario(base)
+    const second = runScenario(scaled)
+    const third = runScenario(addCatalogCache(scaled))
+    expect(first.components.find(component => component.id === 'checkout-a')?.rejected).toBeGreaterThan(0)
+    expect(first.components.find(component => component.id === 'database')?.rejected).toBe(0)
+    expect(second.components.find(component => component.id === 'checkout-a')?.rejected).toBe(0)
+    expect(second.components.find(component => component.id === 'database')?.rejected).toBeGreaterThan(0)
+    expect(third.metrics.cacheHitRatio).toBeGreaterThan(0.5)
+    expect(third.metrics.succeeded).toBeGreaterThan(second.metrics.succeeded)
   })
 })

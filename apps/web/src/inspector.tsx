@@ -53,6 +53,7 @@ export function Inspector({ scenario, node, edge, metric, linkMetric, update, re
           <NumberField label="Read ratio" value={node.readRatio} min={0} max={1} step={0.01} set={readRatio => update({ readRatio })} />
           <NumberField label="Timeout (ms)" value={node.timeoutMs} min={1} max={60_000} set={timeoutMs => update({ timeoutMs })} />
           <NumberField label="Key space" value={node.keySpace} min={1} max={10_000} set={keySpace => update({ keySpace })} />
+          <NumberField label="Payload bytes" value={node.payloadBytes ?? 1024} min={1} max={1_000_000} set={payloadBytes => update({ payloadBytes })} />
         </>}
         {node?.type === 'balancer' && <>
           <label className="field"><span>Routing policy</span><select value={node.strategy} onChange={event => update({ strategy: event.target.value })}>
@@ -120,11 +121,13 @@ export function Inspector({ scenario, node, edge, metric, linkMetric, update, re
           <NumberField label="Latency (ms)" value={edge.latencyMs} min={0} max={60_000} set={latencyMs => update({ latencyMs })} />
           <NumberField label="Jitter (ms)" value={edge.jitterMs} min={0} max={60_000} set={jitterMs => update({ jitterMs })} />
           <NumberField label="Packet loss" value={edge.loss} min={0} max={1} step={0.01} set={loss => update({ loss })} />
+          <NumberField label="Bandwidth (kbps, 0 = unlimited)" value={edge.bandwidthKbps ?? 0} min={0} max={10_000_000} set={bandwidthKbps => update({ bandwidthKbps })} />
           {linkMetric && <dl className="details">
             <div><dt>Link state</dt><dd>{linkMetric.partitioned ? 'Partitioned' : 'Connected'}</dd></div>
             <div><dt>Active transfers</dt><dd>{linkMetric.active}</dd></div>
             <div><dt>Transfers started</dt><dd>{linkMetric.transferred}</dd></div>
             <div><dt>Link drops</dt><dd>{linkMetric.dropped}</dd></div>
+            <div><dt>Configured now</dt><dd>{linkMetric.latencyMs} ms / {percent(linkMetric.loss)} loss</dd></div>
           </dl>}
         </>}
         {metric && <>

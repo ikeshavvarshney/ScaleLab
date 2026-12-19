@@ -29,8 +29,8 @@ const flash: Scenario = {
   nodes: [
     { ...component('traffic', 'traffic', 20, 142), name: 'Customer traffic', pattern: 'burst' } as ArchitectureNode,
     naming(component('balancer', 'gateway', 236, 142), 'Load balancer'),
-    naming(component('app', 'checkout-a', 452, 70), 'Checkout API A'),
-    naming(component('app', 'checkout-b', 452, 216), 'Checkout API B'),
+    { ...component('app', 'checkout-a', 452, 70), name: 'Checkout API A', capacity: 3 },
+    { ...component('app', 'checkout-b', 452, 216), name: 'Checkout API B', capacity: 3 },
     component('database', 'database', 682, 142),
   ],
   edges: [link('traffic', 'gateway'), link('gateway', 'checkout-a'), link('gateway', 'checkout-b'),

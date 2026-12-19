@@ -28,7 +28,8 @@ const autoscaling = z.object({
 export const nodeSchema = z.discriminatedUnion('type', [
   base.extend({ type: z.literal('traffic'), rate: integer(1, limits.rate),
     pattern: z.enum(['constant', 'burst', 'ramp']), readRatio: probability,
-    timeoutMs: integer(1, 60_000), keySpace: integer(1, 10_000) }).strict(),
+    timeoutMs: integer(1, 60_000), keySpace: integer(1, 10_000),
+    payloadBytes: integer(1, 1_000_000).optional() }).strict(),
   base.extend({ type: z.literal('balancer'),
     strategy: z.enum(['round-robin', 'least-connections', 'random']),
     healthAware: z.boolean() }).strict(),
@@ -52,6 +53,7 @@ export type ArchitectureNode = z.infer<typeof nodeSchema>
 export const edgeSchema = z.object({
   id: identifier, source: identifier, target: identifier,
   latencyMs: integer(0, 60_000), jitterMs: integer(0, 60_000), loss: probability,
+  bandwidthKbps: integer(0, 10_000_000).optional(),
 }).strict()
 export type Link = z.infer<typeof edgeSchema>
 

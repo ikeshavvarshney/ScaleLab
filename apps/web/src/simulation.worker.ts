@@ -7,11 +7,12 @@ let scenario: Scenario | undefined
 let timer: ReturnType<typeof setInterval> | undefined
 let generation = 0
 let speed = 1
+let stopped = false
 const frame = 125
 const send = (update: WorkerUpdate) => self.postMessage(update)
 
 function publish() {
-  if (simulation) send({ type: 'view', view: simulation.snapshot(), playing: timer !== undefined,
+  if (simulation) send({ type: 'view', view: simulation.snapshot(), playing: timer !== undefined, stopped,
     checkpoint: simulation.checkpoint() })
 }
 
@@ -45,6 +46,7 @@ function seek(time: number) {
       return
     }
     simulation = instance
+    stopped = false
     publish()
   }
   advance()
@@ -56,6 +58,7 @@ self.onmessage = (message: MessageEvent<WorkerCommand>) => {
     switch (command.type) {
       case 'load':
         pause()
+        stopped = false
         simulation = new Simulation(command.scenario)
         scenario = command.scenario
         publish()
@@ -70,11 +73,18 @@ self.onmessage = (message: MessageEvent<WorkerCommand>) => {
         break
       case 'step':
         pause()
+        stopped = false
         simulation?.step()
+        publish()
+        break
+      case 'stop':
+        pause()
+        stopped = true
         publish()
         break
       case 'reset':
         pause()
+        stopped = false
         if (scenario) simulation = new Simulation(scenario)
         publish()
         break
@@ -82,6 +92,7 @@ self.onmessage = (message: MessageEvent<WorkerCommand>) => {
       case 'speed': speed = command.value; break
       case 'restore':
         pause()
+        stopped = false
         simulation = Simulation.restore(command.checkpoint)
         scenario = command.checkpoint.scenario
         publish()
