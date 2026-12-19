@@ -1,0 +1,396 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ReactFlowProvider } from '@xyflow/react'
+import { ArrowDownToLine, ArrowUpFromLine, AudioLines, Braces, Check, ChevronDown, CircleHelp,
+  Clock3, Code2, Database, FolderOpen, GitCompareArrows, Layers3, Moon, Pause, Play, Plus, Redo2,
+  RotateCcw, Save, ScanLine, Search, Settings2, SkipForward, Sun, Undo2, X, Zap } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
+import { importScenario, limits, parseScenario } from '@scalelab/schema'
+import type { ArchitectureNode, Fault, Scenario } from '@scalelab/schema'
+import type { Checkpoint, EngineView, Failure, Trace } from '@scalelab/engine'
+import { addCatalogCache, component, example, exampleNames, link } from '../../../scenarios/catalog'
+import { Canvas, componentLibrary } from './canvas'
+import { CompareDialog, FaultDialog, JsonDialog, failureOptions } from './dialogs'
+import { Inspector, NumberField } from './inspector'
+import { MetricsBar, Observability } from './observability'
+import type { Sample } from './charts'
+import type { WorkerCommand, WorkerUpdate } from './protocol'
+import { projects, useEditor } from './store'
+import type { SavedProject } from './store'
+import { Button, IconButton, Modal, downloadJson, seconds } from './ui'
+
+type Pane = 'components' | 'examples' | 'projects'
+type Dialog = 'faults' | 'json' | 'compare' | 'settings' | 'help' | 'minimize'
+const quiet: string[] = []
+const emptyMetrics: EngineView['components'] = []
+
+function preference() {
+  try { return localStorage.getItem('scalelab-theme') === 'light' ? 'light' : 'dark' }
+  catch { return 'dark' }
+}
+
+export function App() {
+  const { scenario, edit, undo, redo, past, future, open } = useEditor()
+  const [theme, setTheme] = useState<'dark' | 'light'>(preference)
+  const [pane, setPane] = useState<Pane>('components')
+  const [search, setSearch] = useState('')
+  const [selected, select] = useState<string | undefined>('traffic')
+  const [highlighted, setHighlighted] = useState<string[]>(quiet)
+  const [fitKey, setFitKey] = useState(0)
+  const [dialog, setDialog] = useState<Dialog>()
+  const [faultKind, setFaultKind] = useState<Fault['kind']>()
+  const [view, setView] = useState<EngineView>()
+  const [trace, setTrace] = useState<Trace>()
+  const [samples, setSamples] = useState<Sample[]>([])
+  const [playing, setPlaying] = useState(false)
+  const [speed, setSpeed] = useState(2)
+  const [status, setStatus] = useState('Loading draft')
+  const [ready, setReady] = useState(false)
+  const [saved, setSaved] = useState<SavedProject[]>([])
+  const [notice, setNotice] = useState('')
+  const [baseline, setBaseline] = useState<Scenario>()
+  const [comparison, setComparison] = useState<{ baseline: EngineView; variant: EngineView }>()
+  const [failure, setFailure] = useState<Failure>('offline')
+  const [minimized, setMinimized] = useState<{ scenario: Scenario; attempts: number; localMinimum: boolean }>()
+  const [busy, setBusy] = useState(false)
+  const worker = useRef<Worker>(null)
+  const checkpoint = useRef<Checkpoint>(null)
+  const [bookmark, setBookmark] = useState<Checkpoint>()
+  const file = useRef<HTMLInputElement>(null)
+  const idCounter = useRef(0)
+  const storage = useRef(true)
+  const validation = useMemo(() => {
+    try { return { data: parseScenario(scenario), error: '' } }
+    catch (error) { return { data: undefined, error: error instanceof Error ? error.message : String(error) } }
+  }, [scenario])
+  const send = useCallback((command: WorkerCommand) => worker.current?.postMessage(command), [])
+
+  useEffect(() => {
+    const instance = new Worker(new URL('./simulation.worker.ts', import.meta.url), { type: 'module' })
+    worker.current = instance
+    instance.onmessage = ({ data }: MessageEvent<WorkerUpdate>) => {
+      switch (data.type) {
+        case 'view':
+          checkpoint.current = data.checkpoint
+          setView(data.view)
+          setPlaying(data.playing)
+          setSamples(previous => {
+            if (!data.view.time) return []
+            const retained = previous.filter(sample => sample.time < data.view.time)
+            return [...retained.slice(-119), { time: data.view.time, metrics: data.view.metrics }]
+          })
+          break
+        case 'trace':
+          setTrace(data.trace)
+          if (!data.trace) setNotice('Request is outside the retained trace window or does not exist.')
+          break
+        case 'comparison': setComparison(data); setBusy(false); break
+        case 'minimized': setMinimized(data); setBusy(false); break
+        case 'error': setNotice(data.message); setBusy(false); break
+      }
+    }
+    instance.onerror = () => {
+      setNotice('Simulation worker failed. Reload the workspace to retry.')
+      setPlaying(false)
+      setBusy(false)
+    }
+    return () => instance.terminate()
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    projects.load().then(project => {
+      if (!active || !project) return
+      try { open(parseScenario(project.scenario)); setFitKey(key => key + 1) }
+      catch { setNotice('The saved draft is invalid. The built-in example is available.') }
+    }).catch(() => {
+      storage.current = false
+      if (active) setStatus('Local storage unavailable')
+    }).finally(() => { if (active) setReady(true) })
+    return () => { active = false }
+  }, [open])
+
+  useEffect(() => {
+    setTrace(undefined)
+    setBookmark(undefined)
+    if (validation.data) send({ type: 'load', scenario: validation.data })
+    else { send({ type: 'pause' }); setView(undefined); setSamples([]) }
+  }, [validation, send])
+
+  useEffect(() => {
+    if (!ready || !storage.current) return
+    if (!validation.data) { setStatus('Draft has validation errors'); return }
+    setStatus('Saving draft')
+    const snapshot = validation.data
+    const timer = setTimeout(() => {
+      projects.save(snapshot).then(() => setStatus('Saved locally')).catch(() => {
+        storage.current = false
+        setStatus('Local storage unavailable')
+      })
+    }, 350)
+    return () => clearTimeout(timer)
+  }, [ready, validation])
+
+  useEffect(() => { send({ type: 'speed', value: speed }) }, [speed, send])
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    try { localStorage.setItem('scalelab-theme', theme) } catch { /* The theme still applies for this session. */ }
+  }, [theme])
+
+  const run = useCallback(() => {
+    if (!validation.data) return
+    if (playing) send({ type: 'pause' })
+    else {
+      if (view?.state === 'finished' || view?.state === 'budget') send({ type: 'reset' })
+      send({ type: 'play' })
+    }
+  }, [playing, send, validation, view?.state])
+
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (dialog || (event.target instanceof HTMLElement && event.target.closest('input,textarea,select,button,[contenteditable]'))) return
+      if (event.code === 'Space') { event.preventDefault(); run() }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+        event.preventDefault()
+        if (event.shiftKey) redo()
+        else undo()
+      }
+    }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [dialog, run, redo, undo])
+
+  const node = scenario.nodes.find(item => item.id === selected)
+  const edge = scenario.edges.find(item => item.id === selected)
+  const metric = view?.components.find(item => item.id === selected)
+  const refreshProjects = () => projects.list().then(setSaved).catch(() => setNotice('Local projects are unavailable. Export a JSON backup.'))
+  const openProject = (value: Scenario) => {
+    open(value)
+    select(value.nodes.find(node => node.type === 'traffic')?.id)
+    setHighlighted(quiet)
+    setFitKey(key => key + 1)
+  }
+  const remove = (ids: string[]) => {
+    const removed = new Set(ids)
+    edit(current => {
+      const edges = current.edges.filter(edge => !removed.has(edge.id) && !removed.has(edge.source) && !removed.has(edge.target))
+      const valid = new Set([...current.nodes.filter(item => !removed.has(item.id)).map(item => item.id), ...edges.map(item => item.id)])
+      return { ...current, nodes: current.nodes.filter(item => !removed.has(item.id)), edges,
+        faults: current.faults.filter(item => valid.has(item.target)) }
+    })
+    if (selected && removed.has(selected)) select(undefined)
+  }
+  const add = (type: ArchitectureNode['type'], position?: { x: number; y: number }) => {
+    if (scenario.nodes.length >= limits.nodes) { setNotice('Component limit reached.'); return }
+    let id: string
+    do { id = `${type}-${++idCounter.current}` } while ([...scenario.nodes, ...scenario.edges].some(item => item.id === id))
+    const newNode = component(type, id, position?.x ?? 150 + scenario.nodes.length * 43, position?.y ?? 360)
+    edit(current => ({ ...current, nodes: [...current.nodes, newNode] }))
+    select(id)
+    if (!position) setFitKey(key => key + 1)
+  }
+  const connect = (source: string, target: string) => {
+    if (source === target || scenario.edges.some(item => item.source === source && item.target === target)) return
+    if (scenario.edges.length >= limits.edges) { setNotice('Link limit reached.'); return }
+    let id: string
+    do { id = `edge-${++idCounter.current}` } while ([...scenario.nodes, ...scenario.edges].some(item => item.id === id))
+    edit(current => ({ ...current, edges: [...current.edges, link(source, target, id)] }))
+    select(id)
+  }
+  const move = (id: string, x: number, y: number) => edit(current => ({
+    ...current, nodes: current.nodes.map(item => item.id === id
+      ? { ...item, x: Math.round(Math.max(-50_000, Math.min(50_000, x))),
+        y: Math.round(Math.max(-50_000, Math.min(50_000, y))) } : item),
+  }))
+  const update = (patch: object) => edit(current => ({
+    ...current,
+    nodes: current.nodes.map(item => item.id === selected ? { ...item, ...patch } : item),
+    edges: current.edges.map(item => item.id === selected ? { ...item, ...patch } : item),
+  }))
+  const openFault = (kind?: Fault['kind']) => { setFaultKind(kind); setDialog('faults') }
+  const close = () => setDialog(undefined)
+  const highlight = (ids: string[]) => { setHighlighted(ids); if (ids.length === 1) select(ids[0]) }
+  const projectFileName = `${scenario.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'scenario'}.json`
+  const saveNamed = () => {
+    if (!validation.data) return
+    projects.save(validation.data, crypto.randomUUID()).then(() => {
+      setNotice('Project copy saved locally.')
+      void refreshProjects()
+    }).catch(() => setNotice('Local projects are unavailable. Export a JSON backup.'))
+  }
+
+  return <main className="app" data-theme={theme}>
+    <header className="topbar">
+      <div className="brand"><span className="brand-mark"><Layers3 size={21} /></span><strong>ScaleLab</strong></div>
+      <span className="top-divider" />
+      <div className="project-title"><input aria-label="Project name" key={scenario.name} defaultValue={scenario.name} maxLength={96}
+        onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }}
+        onBlur={event => {
+          const name = event.currentTarget.value.trim()
+          if (name && name !== scenario.name) edit(current => ({ ...current, name }))
+          else event.currentTarget.value = scenario.name
+        }} /><ChevronDown size={13} /></div>
+      <span className="save-status" title={status}><Check size={13} />{status}</span>
+      <div className="top-actions">
+        <IconButton label="Undo" onClick={undo} disabled={!past.length}><Undo2 size={17} /></IconButton>
+        <IconButton label="Redo" onClick={redo} disabled={!future.length}><Redo2 size={17} /></IconButton>
+        <span className="top-divider" />
+        <IconButton label="Import scenario" onClick={() => file.current?.click()}><ArrowUpFromLine size={17} /></IconButton>
+        <IconButton label="Export scenario" onClick={() => downloadJson(scenario, projectFileName)}><ArrowDownToLine size={17} /></IconButton>
+        <IconButton label="Scenario JSON" onClick={() => setDialog('json')}><Braces size={17} /></IconButton>
+        <IconButton label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          onClick={() => setTheme(value => value === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</IconButton>
+        <IconButton label="Help" onClick={() => setDialog('help')}><CircleHelp size={17} /></IconButton>
+      </div>
+      <input hidden ref={file} aria-label="Import scenario file" type="file" accept=".json,application/json" onChange={async event => {
+        const input = event.currentTarget
+        const uploaded = input.files?.[0]
+        input.value = ''
+        if (!uploaded) return
+        try {
+          if (uploaded.size > limits.bytes) throw new Error(`Scenario exceeds ${limits.bytes} bytes`)
+          openProject(importScenario(await uploaded.text()))
+          setNotice('Scenario imported.')
+        } catch (error) {
+          setNotice(error instanceof Error ? error.message : String(error))
+        }
+      }} />
+    </header>
+
+    <div className="main-grid">
+      <aside className="library pane">
+        <div className="pane-heading"><Layers3 size={15} /><h2>Workspace</h2></div>
+        <div className="library-tabs" aria-label="Workspace navigation">
+          <Button className={pane === 'components' ? 'active' : ''} onClick={() => setPane('components')} title="Components"><Layers3 size={15} /></Button>
+          <Button className={pane === 'examples' ? 'active' : ''} onClick={() => setPane('examples')} title="Examples"><ScanLine size={15} /></Button>
+          <Button className={pane === 'projects' ? 'active' : ''} onClick={() => { setPane('projects'); void refreshProjects() }} title="Saved projects"><FolderOpen size={15} /></Button>
+        </div>
+        {pane === 'components' && <>
+          <label className="search"><Search size={14} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Find a component" aria-label="Find a component" /></label>
+          <h3>Components</h3>
+          <div className="component-list">
+            {(Object.entries(componentLibrary) as [ArchitectureNode['type'], typeof componentLibrary.app][]).filter(([, item]) =>
+              item.label.toLowerCase().includes(search.toLowerCase().trim())).map(([type, item]) =>
+              <button type="button" key={type} draggable onClick={() => add(type)}
+                onDragStart={event => { event.dataTransfer.setData('application/scalelab-component', type); event.dataTransfer.effectAllowed = 'copy' }}>
+                <span className={`component-icon ${item.color}`}><item.icon size={15} /></span><span>{item.label}</span><Plus size={13} className="add-icon" />
+              </button>)}
+          </div>
+          <h3>Examples</h3>
+          <div className="example-list">{exampleNames.slice(0, 3).map((name, index) => <button
+            type="button" key={name} className={scenario.name === name ? 'active' : ''} onClick={() => openProject(example(index))}>
+            <FolderOpen size={14} />{name}</button>)}</div>
+          <Button className="all-examples" onClick={() => setPane('examples')}>All examples</Button>
+        </>}
+        {pane === 'examples' && <><h3>Built-in examples</h3><div className="example-list">
+          {exampleNames.map((name, index) => <button key={name} type="button" className={scenario.name === name ? 'active' : ''}
+            onClick={() => openProject(example(index))}><FolderOpen size={14} />{name}</button>)}
+        </div></>}
+        {pane === 'projects' && <><h3>Saved projects</h3><Button className="save-project" onClick={saveNamed} disabled={!validation.data}><Save size={14} />Save project copy</Button>
+          <div className="project-list">{saved.map(project => <div key={project.id}><button type="button" onClick={() => openProject(project.scenario)}>
+            <FolderOpen size={14} />{project.name}</button><IconButton label={`Delete ${project.name}`} onClick={() => {
+              void projects.remove(project.id).then(refreshProjects).catch(() => setNotice('Unable to delete this project.'))
+            }}><X size={13} /></IconButton></div>)}</div>
+          {!saved.length && <p className="library-copy">Save a copy to keep an experiment alongside your current draft.</p>}
+        </>}
+        <div className="library-foot"><span className="status-dot healthy" />Local workspace</div>
+      </aside>
+
+      <div className="center">
+        <div className="runbar">
+          <Button className="primary run-button" onClick={run} disabled={!validation.data}>
+            {playing ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" />}
+            {playing ? 'Pause' : view?.state === 'finished' || view?.state === 'budget' ? 'Run again' : view?.processed ? 'Resume' : 'Run'}
+          </Button>
+          <IconButton label="Step one event" disabled={!validation.data} onClick={() => send({ type: 'step' })}><SkipForward size={16} /></IconButton>
+          <IconButton label="Reset simulation" disabled={!validation.data} onClick={() => send({ type: 'reset' })}><RotateCcw size={15} /></IconButton>
+          <select className="speed" aria-label="Simulation speed" value={speed} onChange={event => setSpeed(Number(event.target.value))}>
+            {[0.25, 0.5, 1, 2, 4, 8].map(value => <option key={value} value={value}>{value}×</option>)}
+          </select>
+          <span className="runbar-spacer" />
+          <Button onClick={() => openFault()}><Zap size={15} /> <span>Faults{scenario.faults.length ? ` (${scenario.faults.length})` : ''}</span></Button>
+          <Button onClick={() => setDialog('compare')}><GitCompareArrows size={15} /> <span>Compare</span></Button>
+          <IconButton label="Simulation settings" onClick={() => setDialog('settings')}><Settings2 size={16} /></IconButton>
+        </div>
+        <MetricsBar view={validation.data ? view : undefined} />
+        <div className="canvas">
+          <div className="canvas-label"><span className="canvas-tag"><Code2 size={13} /> Architecture</span>
+            <span>{scenario.nodes.length} components · {scenario.edges.length} links</span></div>
+          <ReactFlowProvider><Canvas scenario={scenario} metrics={validation.data ? view?.components ?? emptyMetrics : emptyMetrics}
+            selected={selected} playing={playing && Boolean(validation.data)} highlighted={highlighted} structuralKey={fitKey} select={select}
+            theme={theme} move={move} add={add} connect={connect} remove={remove} /></ReactFlowProvider>
+          {validation.error && <details className="validation"><summary>Architecture needs attention</summary><pre>{validation.error}</pre></details>}
+        </div>
+        <div className="scrubber">
+          <Clock3 size={14} /><span className="mono">{seconds(view?.time ?? 0)}</span>
+          <input type="range" aria-label="Seek virtual time" min={0} max={scenario.durationMs} step={1}
+            value={Math.min(view?.time ?? 0, scenario.durationMs)} disabled={!validation.data}
+            onChange={event => send({ type: 'seek', time: Number(event.target.value) })} />
+          <span className="mono">{seconds(scenario.durationMs)}</span>
+          <IconButton label="Save replay checkpoint" onClick={() => {
+            if (checkpoint.current) { setBookmark(checkpoint.current); setNotice('Replay checkpoint saved for this run.') }
+          }} disabled={!validation.data || !view?.processed}><Save size={14} /></IconButton>
+          <IconButton label="Restore replay checkpoint" disabled={!bookmark} onClick={() => bookmark && send({ type: 'restore', checkpoint: bookmark })}><Undo2 size={14} /></IconButton>
+        </div>
+        <Observability scenario={scenario} view={validation.data ? view : undefined} trace={trace}
+          getTrace={id => send({ type: 'trace', id })} seek={time => send({ type: 'seek', time })}
+          highlight={highlight} samples={samples} light={theme === 'light'} />
+      </div>
+      <Inspector scenario={scenario} node={node} edge={edge} metric={validation.data ? metric : undefined} update={update}
+        remove={() => selected && remove([selected])} fault={() => openFault()} scale={() => openFault('scale')}
+        cache={() => {
+          const next = addCatalogCache(scenario)
+          if (next === scenario) setNotice('This architecture needs a direct service-to-database path to insert the cache.')
+          else { edit(() => next); select('catalog-cache'); setFitKey(key => key + 1) }
+        }} />
+    </div>
+
+    <footer className="statusbar"><span><AudioLines size={14} />{!validation.data ? 'Invalid architecture' : playing ? 'Running'
+      : view?.state === 'budget' ? 'Resource limit reached' : view?.state === 'finished' ? 'Run complete' : view?.processed ? 'Paused' : 'Ready'}</span>
+      <span className="status-center">Simulated measurements · deterministic seed <b>{scenario.seed}</b></span>
+      <span><Database size={13} />Browser only</span></footer>
+
+    <AnimatePresence>{notice && <motion.div className="toast" role="status" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0 }}><span>{notice}</span><IconButton label="Dismiss notification" onClick={() => setNotice('')}><X size={15} /></IconButton></motion.div>}</AnimatePresence>
+
+    {dialog === 'faults' && <FaultDialog scenario={scenario} time={view?.time ?? 0} node={node} edge={edge}
+      defaultKind={faultKind} close={close}
+      add={fault => { edit(current => ({ ...current, faults: [...current.faults, fault] })); close(); setNotice('Fault scheduled. Run to observe its effect.') }}
+      remove={index => edit(current => ({ ...current, faults: current.faults.filter((_, position) => position !== index) }))} />}
+    {dialog === 'json' && <JsonDialog scenario={scenario} close={close} open={openProject} />}
+    {dialog === 'compare' && <CompareDialog baseline={baseline} result={comparison} busy={busy} close={close}
+      pin={() => {
+        if (!validation.data) { setNotice(validation.error); return }
+        setBaseline(validation.data); setComparison(undefined); close(); setNotice('Baseline pinned. Edit the architecture and open Compare again.')
+      }}
+      run={() => {
+        if (!baseline || !validation.data) { setNotice(validation.error); return }
+        setBusy(true); send({ type: 'compare', baseline, candidate: validation.data })
+      }} />}
+    {dialog === 'settings' && <Modal title="Simulation settings" onClose={close}>
+      <div className="form-grid">
+        <NumberField label="Duration (ms)" value={scenario.durationMs} min={1} max={limits.durationMs} set={durationMs => edit(current => ({ ...current, durationMs }))} />
+        <NumberField label="Seed" value={scenario.seed} min={0} max={0xffff_ffff} set={seed => edit(current => ({ ...current, seed }))} />
+        <NumberField label="Event budget" value={scenario.eventBudget} min={1} max={limits.events} set={eventBudget => edit(current => ({ ...current, eventBudget }))} />
+      </div>
+      <div className="dialog-actions"><Button onClick={() => setDialog('minimize')}><Zap size={15} /> Minimize failure scenario</Button></div>
+    </Modal>}
+    {dialog === 'minimize' && <Modal title="Minimize failure scenario" onClose={close}>
+      <p className="dialog-copy">Reduce the fault schedule while preserving at least one occurrence of the selected failure under the same seed and workload.</p>
+      <label className="field"><span>Failure condition</span><select value={failure} onChange={event => { setFailure(event.target.value as Failure); setMinimized(undefined) }}>
+        {failureOptions.map(option => <option key={option}>{option}</option>)}</select></label>
+      <div className="dialog-actions"><Button className="primary" disabled={!validation.data || busy} onClick={() => {
+        if (validation.data) { setBusy(true); setMinimized(undefined); send({ type: 'minimize', scenario: validation.data, failure }) }
+      }}>{busy ? 'Reducing…' : 'Reduce schedule'}</Button></div>
+      {minimized && <><p className="dialog-copy">{minimized.scenario.faults.length} faults retained after {minimized.attempts} runs.
+        {minimized.localMinimum ? ' Removing any single remaining fault breaks the selected condition.' : ' Reached the search limit.'}</p>
+        <Button onClick={() => downloadJson(minimized.scenario, 'reduced-scenario.json')}>Export reduced scenario</Button></>}
+    </Modal>}
+    {dialog === 'help' && <Modal title="ScaleLab workspace" onClose={close}>
+      <div className="help-copy"><p>Build a directed architecture by adding components from the left and connecting their handles. Select a component or link to configure it.</p>
+        <p>Choose Run to simulate traffic. Use Timeline or the seek bar to replay deterministic events, then inspect individual requests in Traces.</p>
+        <p>The engine runs locally in a browser worker. Measurements describe the model and its configured assumptions.</p>
+        <dl className="details"><div><dt>Play or pause</dt><dd>Space</dd></div><div><dt>Undo / redo</dt><dd>Ctrl/Cmd Z / Shift Z</dd></div>
+          <div><dt>Delete selection</dt><dd>Delete</dd></div></dl></div>
+    </Modal>}
+  </main>
+}

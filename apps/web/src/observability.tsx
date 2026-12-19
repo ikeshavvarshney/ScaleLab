@@ -1,0 +1,93 @@
+import { lazy, Suspense, useState } from 'react'
+import { Activity, AlertTriangle, BarChart3, ListTree, Radio, Timer, Zap } from 'lucide-react'
+import { findings } from '@scalelab/engine'
+import type { EngineView, Trace } from '@scalelab/engine'
+import type { Scenario } from '@scalelab/schema'
+import type { Sample } from './charts'
+import { Button, integer, milliseconds, number, percent, seconds } from './ui'
+
+const Charts = lazy(() => import('./charts'))
+
+export function MetricsBar({ view }: { view?: EngineView }) {
+  const metrics = view?.metrics
+  const cards = [
+    { title: 'Incoming traffic', value: metrics ? number.format(metrics.incomingRps) : '—', unit: 'req/s', icon: Radio, tone: 'cyan' },
+    { title: 'Throughput', value: metrics ? number.format(metrics.throughput) : '—', unit: 'req/s', icon: Activity, tone: 'green' },
+    { title: 'P95 latency', value: metrics ? number.format(metrics.p95Ms) : '—', unit: 'ms', icon: Timer, tone: 'violet' },
+    { title: 'Error rate', value: metrics ? percent(metrics.errorRate) : '—', unit: '', icon: AlertTriangle, tone: 'amber' },
+  ]
+  return <section className="metrics-bar" aria-label="Simulation metrics">
+    {cards.map(card => <div key={card.title} className="metric">
+      <div><card.icon size={14} className={card.tone} /> {card.title}</div>
+      <strong>{card.value}</strong> <span>{card.unit}</span>
+    </div>)}
+  </section>
+}
+
+interface ObservationProps {
+  scenario: Scenario; view?: EngineView; trace?: Trace; getTrace: (id: string) => void;
+  seek: (time: number) => void; highlight: (ids: string[]) => void; samples: Sample[]; light: boolean;
+}
+
+export function Observability({ scenario, view, trace, getTrace, seek, highlight, samples, light }: ObservationProps) {
+  const [tab, setTab] = useState('Timeline')
+  const [query, setQuery] = useState('')
+  const events = view?.timeline.slice().reverse() ?? []
+  const reports = view ? findings(view) : []
+  const timelineEntries = events.filter(event => tab !== 'Failures' || event.stage === 'fault' || event.stage === 'failed')
+  return <section className="observability" aria-label="Simulation observability">
+    <div className="observation-tabs" role="tablist" aria-label="Telemetry views">
+      {[
+        { label: 'Timeline', icon: Activity }, { label: 'Traces', icon: ListTree },
+        { label: 'Charts', icon: BarChart3 }, { label: 'Failures', icon: Zap },
+        { label: 'Bottlenecks', icon: AlertTriangle },
+      ].map(item => <button key={item.label} type="button" role="tab" aria-selected={tab === item.label}
+        onClick={() => setTab(item.label)}><item.icon size={14} />{item.label}</button>)}
+      <span className="event-count">{integer.format(view?.processed ?? 0)} events</span>
+    </div>
+    <div className="observation-body" role="tabpanel" aria-label={tab}>
+      {(tab === 'Timeline' || tab === 'Failures') && (timelineEntries.length ? <>
+        <table className="telemetry-table"><thead><tr><th>Time</th><th>Event</th><th>Component</th><th>Request</th><th>Detail</th></tr></thead>
+          <tbody>{timelineEntries.map((event, index) => <tr key={index}>
+            <td><button className="text-button mono" onClick={() => seek(event.time)}>{seconds(event.time)}</button></td>
+            <td className={event.stage === 'failed' ? 'error' : ''}>{event.stage}</td>
+            <td><button className="text-button" onClick={() => highlight([event.component])}>{event.component}</button></td>
+            <td>{event.request && <button className="text-button mono" onClick={() => { getTrace(event.request!); setTab('Traces') }}>{event.request}</button>}</td>
+            <td>{event.detail ?? '—'}</td>
+          </tr>)}</tbody></table>
+      </> : <div className="empty"><Activity size={22} /><strong>{tab === 'Failures' ? 'No recent failures' : 'Waiting for simulation events'}</strong>
+        <span>{tab === 'Failures' && scenario.faults.length ? `${scenario.faults.length} scheduled fault(s)` : 'Run or step the simulation to see what happens.'}</span></div>)}
+      {tab === 'Traces' && <div className="trace-layout">
+        <div className="trace-list">
+          <form onSubmit={event => { event.preventDefault(); if (query.trim()) getTrace(query.trim()) }}>
+            <input aria-label="Request ID" placeholder="Request ID" value={query} onChange={event => setQuery(event.target.value)} />
+            <button className="text-button" type="submit">Find</button>
+          </form>
+          {view?.traces.slice().reverse().slice(0, 100).map(request => <button type="button" key={request.id}
+            className={request.id === trace?.id ? 'active' : ''} onClick={() => getTrace(request.id)}>
+            <span className="mono">{request.id}</span><small>{request.outcome}</small>
+          </button>)}
+        </div>
+        {trace ? <div className="trace-detail">
+          <div className="trace-heading"><strong>{trace.id}</strong> <span>{trace.kind} · key {trace.key} · {trace.outcome}</span>
+            {trace.finished !== undefined && <span>{milliseconds(trace.finished - trace.started)}</span>}
+            <Button onClick={() => highlight([...new Set(trace.events.map(event => event.component))])}>Highlight path</Button></div>
+          <ol>{trace.events.map((event, index) => <li key={index}>
+            <button className="text-button mono" onClick={() => seek(event.time)}>{milliseconds(event.time - trace.started)}</button>
+            <strong>{event.stage}</strong><span>{event.component} {event.detail}</span>
+          </li>)}</ol>
+        </div> : <div className="empty"><ListTree size={22} /><strong>Select a retained request</strong>
+          <span>Inspect its path, waiting time, and outcome.</span></div>}
+      </div>}
+      {tab === 'Charts' && (samples.length ? <Suspense fallback={<div className="empty">Loading chart</div>}><Charts samples={samples} light={light} /></Suspense>
+        : <div className="empty"><BarChart3 size={24} /><strong>No samples yet</strong><span>Run the simulation to collect performance data.</span></div>)}
+      {tab === 'Bottlenecks' && (reports.length ? <div className="findings">
+        {reports.map(report => <article key={report.id}><div>
+          <AlertTriangle size={16} className={report.severity === 'critical' ? 'error' : 'amber'} />
+          <button className="text-button" onClick={() => highlight([report.id])}>{scenario.nodes.find(node => node.id === report.id)?.name ?? report.id}</button></div>
+          <p className="mono">{report.evidence}</p><p>{report.recommendation}</p></article>)}
+      </div> : <div className="empty"><AlertTriangle size={22} /><strong>{view?.processed ? 'No bottlenecks detected' : 'No component measurements yet'}</strong>
+        <span>Queue pressure and utilization appear as the system runs.</span></div>)}
+    </div>
+  </section>
+}
