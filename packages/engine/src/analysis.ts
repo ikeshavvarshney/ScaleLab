@@ -62,7 +62,7 @@ export function compareScenarios(reference: Scenario, candidate: Scenario) {
     durationMs: reference.durationMs,
     eventBudget: reference.eventBudget,
     faults: reference.faults,
-    nodes: candidate.nodes.map((node) => traffic.find((source) => source.id === node.id) ?? node),
+    nodes: [...traffic, ...candidate.nodes.filter((node) => node.type !== 'traffic')],
   })
   const baseline = runScenario(reference)
   const variant = runScenario(shared)

@@ -54,6 +54,15 @@ function detail(scenario: Scenario) {
 }
 
 describe('request timing and accounting', () => {
+  it('accumulates fractional ramp arrivals and applies scheduled rate changes at the target tick', () => {
+    const ramp = single()
+    ramp.nodes[0] = { ...traffic(100), pattern: 'ramp' }
+    expect(runScenario(ramp).metrics.arrived).toBe(9)
+    const changed = single()
+    changed.faults = [{ kind: 'traffic', target: 't', atMs: 50, value: 200 }]
+    expect(runScenario(changed).metrics.arrived).toBe(15)
+  })
+
   it('matches a hand-calculated one-slot FIFO with drops and pending work', () => {
     const simulation = detail({ ...single(100, 25, 1), durationMs: 60 })
     const result = simulation.snapshot()
@@ -227,6 +236,26 @@ describe('routing and component state', () => {
       expect.objectContaining({ stage: 'received', component: 'b' }),
     )
     expect(simulation.snapshot().components[3].received).toBeGreaterThan(6)
+  })
+
+  it('repeats seeded random routes and reports an unavailable route when both targets fail', () => {
+    const scenario = balanced('random')
+    const routes = (model: Simulation) =>
+      Array.from(
+        { length: 10 },
+        (_, index) =>
+          model
+            .trace(`t:${index + 1}`)
+            ?.events.find((event) => event.stage === 'received' && event.component !== 'lb')?.component,
+      )
+    const first = routes(detail(scenario))
+    expect(new Set(first)).toEqual(new Set(['a', 'b']))
+    expect(routes(detail(scenario))).toEqual(first)
+    scenario.faults = [
+      { kind: 'down', target: 'a', atMs: 0 },
+      { kind: 'down', target: 'b', atMs: 0 },
+    ]
+    expect(runScenario(scenario).metrics.failures.unroutable).toBe(10)
   })
 
   it('crashes queued and active work, then resumes service after recovery', () => {
@@ -507,6 +536,22 @@ describe('reproducibility and analysis', () => {
     expect(result.state).toBe('budget')
     expect(result.processed).toBe(2)
     expect(result.metrics.arrived).toBe(result.metrics.pending)
+  })
+
+  it('keeps simultaneous workload order fixed across comparison variants', () => {
+    const readers = { ...traffic(100), id: 'reader' }
+    const writers = { ...traffic(100), id: 'writer', readRatio: 0 }
+    const database = { ...component('database', 'db'), capacity: 1, queue: 0, readMs: 1, writeMs: 20 }
+    const scenario = minimal(
+      [readers, writers, database],
+      [makeLink('reader', 'db'), makeLink('writer', 'db')],
+      30,
+    )
+    const candidate = { ...scenario, nodes: [writers, database, readers] }
+    expect(runScenario(candidate).metrics.averageMs).toBeGreaterThan(1)
+    const comparison = compareScenarios(scenario, candidate)
+    expect(comparison.baseline.metrics).toMatchObject({ succeeded: 3, averageMs: 1 })
+    expect(comparison.variant.metrics).toEqual(comparison.baseline.metrics)
   })
 
   it('keeps baseline traffic and handles zero-denominator deltas', () => {
