@@ -1,0 +1,18 @@
+# Deployment
+
+Use the Cloudflare Pages Git integration for the repository, with these project settings.
+
+| Setting           | Value                                |
+| ----------------- | ------------------------------------ |
+| Production branch | `main`                               |
+| Root directory    | Repository root                      |
+| Build command     | `pnpm --filter @scalelab/web build`  |
+| Output directory  | `apps/web/dist`                      |
+| Node.js           | 22.16 or a compatible later release  |
+| pnpm              | 10.28.2, as pinned in the repository |
+
+The application needs static files and browser Web Workers. The distribution includes a SPA rewrite and caching/security headers for Pages. There are no Pages Functions, service accounts, secrets, or API endpoints. Fonts are bundled locally.
+
+Build and preview with `pnpm build` then `pnpm preview`. The browser tests validate this production bundle, including worker loading. To upload directly, build and upload the contents of `apps/web/dist` with the Pages dashboard or Wrangler using an authorized account.
+
+Cloudflare documents repository-root builds and output directories in its [monorepo setup](https://developers.cloudflare.com/pages/configuration/monorepos/) and [build settings](https://developers.cloudflare.com/pages/configuration/build-configuration/).

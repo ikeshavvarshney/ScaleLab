@@ -1,0 +1,21 @@
+# Algorithms
+
+## Stable scheduling
+
+The binary min-heap orders events by virtual time, then priority, then insertion sequence. A push or pop is logarithmic in the number of scheduled events. At equal time, faults apply first, deadlines expire next, then transfer and service events run in insertion order. Autoscaling samples after completions and before arrivals.
+
+Processing an event can schedule another event at the current time, such as a zero-latency link traversal. A closed cycle is invalid at the schema boundary, and the event and request budgets bound forward execution. Obsolete timeout and completion events are ignored once their request is no longer eligible. A background completion also carries an attempt number so an interrupted attempt cannot complete twice.
+
+## Reproducible workload
+
+Seeds and coordinate hashes generate random samples without a shared global random cursor. A generator’s request number fixes its read/write and key draws. A link sample also includes link identity and hop number. Altering the route does not shift request generation. Wall-clock speed only affects batching and display.
+
+## Time travel
+
+A checkpoint records the validated scenario, virtual time, event count, and execution state. Restoration replays the exact event prefix, which distinguishes different positions within a single timestamp. Seeking reconstructs the state and applies every event through the target timestamp. A worker generation token cancels stale seeks. Recent events and traces use bounded retention. Seeking can recover older observations by reconstructing an earlier prefix.
+
+## Comparison and minimization
+
+The comparison copies baseline traffic definitions, seed, duration, event budget, and fault schedule into the candidate. Both inputs must have the same traffic generator IDs, and preserved fault targets must exist. The rest of the topology and settings come from the candidate. Candidate route-specific loss and jitter follow the identities of its actual links.
+
+Minimization removes chunks of the fault list and reruns the scenario after each attempt. A candidate is accepted when a complete run reproduces the selected failure kind at least the requested number of times. The search stops at a one-removal local minimum or a 32-run limit. The result is a reduced fault schedule for the original topology and workload.
