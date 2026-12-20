@@ -4,6 +4,7 @@ import { findings } from '@scalelab/engine'
 import type { EngineView, Trace } from '@scalelab/engine'
 import type { Scenario } from '@scalelab/schema'
 import type { Sample } from './charts'
+import type { GraphHighlight } from './canvas'
 import { Button, integer, milliseconds, number, percent, seconds } from './ui'
 
 const Charts = lazy(() => import('./charts'))
@@ -60,7 +61,7 @@ interface ObservationProps {
   trace?: Trace
   getTrace: (id: string) => void
   seek: (time: number) => void
-  highlight: (ids: string[]) => void
+  highlight: (ids: string[], kind?: GraphHighlight['kind']) => void
   samples: Sample[]
   light: boolean
 }
@@ -241,7 +242,12 @@ export function Observability({
                     <span>{milliseconds(trace.finished - trace.started)}</span>
                   )}
                   <Button
-                    onClick={() => highlight([...new Set(trace.events.map((event) => event.component))])}
+                    onClick={() =>
+                      highlight(
+                        trace.events.map((event) => event.component),
+                        'trace',
+                      )
+                    }
                   >
                     Highlight path
                   </Button>

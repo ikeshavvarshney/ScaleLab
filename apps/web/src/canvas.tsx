@@ -133,12 +133,17 @@ function TrafficLink({
 
 const edgeTypes = { traffic: TrafficLink }
 
+export interface GraphHighlight {
+  ids: ReadonlySet<string>
+  kind: 'context' | 'trace'
+}
+
 interface CanvasProps {
   scenario: Scenario
   metrics: ComponentMetrics[]
   selected?: string
   playing: boolean
-  highlighted: string[]
+  highlighted?: GraphHighlight
   links: LinkMetrics[]
   traffic: ReadonlyMap<string, number>
   structuralKey: number
@@ -184,7 +189,7 @@ export function Canvas(props: CanvasProps) {
           position: existing?.dragging ? existing.position : { x: spec.x, y: spec.y },
           dragging: existing?.dragging ?? false,
           selected: spec.id === selected,
-          data: { spec, metric: byId.get(spec.id), emphasized: highlighted.includes(spec.id) },
+          data: { spec, metric: byId.get(spec.id), emphasized: highlighted?.ids.has(spec.id) ?? false },
         }
       })
     })
@@ -200,7 +205,6 @@ export function Canvas(props: CanvasProps) {
 
   const edges = useMemo(() => {
     const linkMetrics = new Map(links.map((link) => [link.id, link]))
-    const emphasis = new Set(highlighted)
     const particles = new Map<string, number>()
     if (playing && !reducedMotion && traffic.size) {
       const busiest = [...traffic.entries()].sort(([, left], [, right]) => right - left)
@@ -223,7 +227,9 @@ export function Canvas(props: CanvasProps) {
       className: [
         linkMetrics.get(edge.id)?.partitioned ? 'partition-link' : '',
         playing && traffic.has(edge.id) ? 'active-link' : '',
-        emphasis.has(edge.source) || emphasis.has(edge.target) || emphasis.has(edge.id)
+        highlighted?.ids.has(edge.id) ||
+        (highlighted?.kind === 'context' &&
+          (highlighted.ids.has(edge.source) || highlighted.ids.has(edge.target)))
           ? 'highlight-link'
           : '',
       ].join(' '),

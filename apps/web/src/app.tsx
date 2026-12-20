@@ -37,6 +37,7 @@ import type { ArchitectureNode, Fault, Scenario } from '@scalelab/schema'
 import type { Checkpoint, EngineView, Failure, Trace } from '@scalelab/engine'
 import { addCatalogCache, component, example, exampleNames, link } from '../../../scenarios/catalog'
 import { Canvas, componentDragPrefix, componentDragType, componentLibrary } from './canvas'
+import type { GraphHighlight } from './canvas'
 import { CompareDialog, FaultDialog, RegressionRules, failureOptions } from './dialogs'
 import { Inspector, NumberField } from './inspector'
 import { MetricsBar, Observability } from './observability'
@@ -49,7 +50,6 @@ import { Button, IconButton, Modal, downloadJson, seconds } from './ui'
 
 type Pane = 'components' | 'examples' | 'projects'
 type Dialog = 'faults' | 'json' | 'compare' | 'settings' | 'help' | 'minimize'
-const quiet: string[] = []
 const noTraffic = new Map<string, number>()
 const emptyMetrics: EngineView['components'] = []
 const JsonDialog = lazy(() => import('./json-dialog'))
@@ -72,7 +72,7 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
   const [pane, setPane] = useState<Pane>('components')
   const [search, setSearch] = useState('')
   const [selected, select] = useState<string | undefined>('traffic')
-  const [highlighted, setHighlighted] = useState<string[]>(quiet)
+  const [highlighted, setHighlighted] = useState<GraphHighlight>()
   const [fitKey, setFitKey] = useState(0)
   const [dialog, setDialog] = useState<Dialog>()
   const [faultKind, setFaultKind] = useState<Fault['kind']>()
@@ -218,6 +218,7 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
       setSamples([])
     }
     setTrace(undefined)
+    setHighlighted(undefined)
     setBookmark(undefined)
     setComparison(undefined)
   }, [validation, send])
@@ -279,7 +280,7 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
     loadedSignature.current = null
     open(value)
     select(value.nodes.find((node) => node.type === 'traffic')?.id)
-    setHighlighted(quiet)
+    setHighlighted(undefined)
     setFitKey((key) => key + 1)
   }
   const applyJson = (value: Scenario) => {
@@ -290,7 +291,7 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
     ) {
       select(value.nodes.find((node) => node.type === 'traffic')?.id)
     }
-    setHighlighted(quiet)
+    setHighlighted(undefined)
     setFitKey((key) => key + 1)
   }
   const remove = useCallback(
@@ -429,9 +430,9 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
     }
     instance.postMessage(command)
   }
-  const highlight = (ids: string[]) => {
-    setHighlighted(ids)
-    if (ids.length === 1) select(ids[0])
+  const highlight = (ids: string[], kind: GraphHighlight['kind'] = 'context') => {
+    setHighlighted({ ids: new Set(ids), kind })
+    if (kind === 'context' && ids.length === 1) select(ids[0])
   }
   const projectFileName = `${
     scenario.name
@@ -635,6 +636,19 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
                   </button>
                 ))}
               </div>
+              {(scenario.description || Boolean(scenario.experiments?.length)) && (
+                <section className="scenario-guide" aria-labelledby="scenario-guide-title">
+                  <h3 id="scenario-guide-title">Scenario guide</h3>
+                  {scenario.description && <p>{scenario.description}</p>}
+                  {Boolean(scenario.experiments?.length) && (
+                    <ol>
+                      {scenario.experiments?.map((experiment, index) => (
+                        <li key={index}>{experiment}</li>
+                      ))}
+                    </ol>
+                  )}
+                </section>
+              )}
             </>
           )}
           {pane === 'projects' && (
@@ -749,6 +763,15 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
                   <span />
                   Request flow
                 </span>
+              )}
+              {highlighted && (
+                <button
+                  type="button"
+                  className="text-button clear-graph-highlight"
+                  onClick={() => setHighlighted(undefined)}
+                >
+                  <X size={12} /> Clear highlight
+                </button>
               )}
             </div>
             <ReactFlowProvider>

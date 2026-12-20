@@ -35,9 +35,20 @@ test('production worker runs, replays, traces, and compares architectures', asyn
   await expect(page.locator('.chart canvas').first()).toBeVisible()
   if (process.env.SCALELAB_CAPTURE === '1') await page.screenshot({ path: 'docs/screenshots/workbench.png' })
   await page.getByRole('tab', { name: 'Traces' }).click()
-  await page.locator('.trace-list > button').first().click()
+  await page.locator('.trace-list > button').filter({ hasText: 'success' }).first().click()
   await page.getByRole('button', { name: 'Highlight path' }).click()
-  await expect(page.locator('.architecture-card.emphasized').first()).toBeVisible()
+  const pathLinks = page.locator('.react-flow__edge.highlight-link')
+  await expect(pathLinks).toHaveCount(3)
+  const pathIds = await pathLinks.evaluateAll((edges) => edges.map((edge) => edge.getAttribute('data-id')))
+  const checkout = pathIds.includes('link-gateway-checkout-a') ? 'checkout-a' : 'checkout-b'
+  expect(pathIds).toEqual(
+    expect.arrayContaining(['link-traffic-gateway', `link-gateway-${checkout}`, `link-${checkout}-database`]),
+  )
+  await expect(page.locator(`.react-flow__node[data-id="${checkout}"] .architecture-card`)).toHaveClass(
+    /emphasized/,
+  )
+  await page.getByRole('button', { name: 'Clear highlight' }).click()
+  await expect(pathLinks).toHaveCount(0)
   await page.getByRole('button', { name: 'Compare', exact: true }).click()
   await page.getByRole('button', { name: 'Pin current as baseline' }).click()
   await page.getByRole('button', { name: 'Dismiss notification' }).click()
