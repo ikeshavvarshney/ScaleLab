@@ -16,6 +16,6 @@ A checkpoint records the validated scenario, virtual time, event count, and exec
 
 ## Comparison and minimization
 
-The comparison copies baseline traffic definitions, seed, duration, event budget, and fault schedule into the candidate. Both inputs must have the same traffic generator IDs, and preserved fault targets must exist. The rest of the topology and settings come from the candidate. Candidate route-specific loss and jitter follow the identities of its actual links.
+The comparison copies baseline traffic definitions and generator order, seed, duration, event budget, and fault schedule into the candidate. Preserving generator order keeps simultaneous arrivals in the same order. Both inputs must have the same traffic generator IDs, and preserved fault targets must exist. The rest of the topology and settings come from the candidate. Candidate route-specific loss and jitter follow the identities of its actual links.
 
 Minimization removes chunks of the fault list and reruns the scenario after each attempt. A candidate is accepted when a complete run reproduces the selected failure kind at least the requested number of times. The search stops at a one-removal local minimum or a 32-run limit. The result is a reduced fault schedule for the original topology and workload.

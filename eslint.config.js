@@ -9,6 +9,7 @@ export default tseslint.config(
       'playwright-report/**',
       'test-results/**',
       '.stryker-tmp/**',
+      '.wrangler/**',
       'reports/**',
     ],
   },

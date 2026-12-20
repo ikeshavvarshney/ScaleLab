@@ -6,4 +6,4 @@
 - Tracks retained by the UI are bounded. A checkpoint restores by replaying a deterministic prefix, so later seeks are more expensive than early seeks. The preserved fault schedule and retained failure samples help navigate long runs.
 - A simulation ends at the configured time, at 100,000 client arrivals, or at the configured event budget. There is no approximate throughput mode.
 - CDN, database sharding, object storage, serverless models, and advanced routing policies are outside the current feature set.
-- The static browser suite verifies Chromium at desktop size. The UI uses ordinary browser APIs and CSS, with no cross-browser test result claimed.
+- The static browser suite targets desktop Chromium and Firefox.

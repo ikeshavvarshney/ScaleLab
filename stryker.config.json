@@ -1,7 +1,15 @@
 {
   "testRunner": "vitest",
   "plugins": ["@stryker-mutator/vitest-runner"],
-  "ignorePatterns": ["**/dist", "coverage", "playwright-report", "test-results", "reports", "docs"],
+  "ignorePatterns": [
+    "**/dist",
+    "coverage",
+    "playwright-report",
+    "test-results",
+    "reports",
+    "docs",
+    ".wrangler"
+  ],
   "coverageAnalysis": "perTest",
   "mutate": ["packages/engine/src/scheduler.ts", "packages/engine/src/ring.ts"],
   "vitest": {
