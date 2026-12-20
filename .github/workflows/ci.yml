@@ -33,3 +33,10 @@ jobs:
         run: |
           pnpm exec playwright install webkit
           pnpm exec playwright test
+      - name: Upload browser failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-failures-${{ matrix.runner }}
+          path: test-results/
+          if-no-files-found: ignore
