@@ -1,42 +1,44 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, memo, Suspense, useState } from 'react'
 import { Activity, AlertTriangle, BarChart3, ListTree, Radio, Terminal, Timer, Zap } from 'lucide-react'
 import { findings } from '@scalelab/engine'
 import type { EngineView, Trace } from '@scalelab/engine'
 import type { Scenario } from '@scalelab/schema'
 import type { Sample } from './charts'
 import type { GraphHighlight } from './canvas'
+import { AnimatedNumber } from './animated-number'
 import { Button, integer, milliseconds, number, percent, seconds } from './ui'
 
 const Charts = lazy(() => import('./charts'))
 
-export function MetricsBar({ view }: { view?: EngineView }) {
+export const MetricsBar = memo(function MetricsBar({ view }: { view?: EngineView }) {
   const metrics = view?.metrics
   const cards = [
     {
       title: 'Incoming traffic',
-      value: metrics ? number.format(metrics.incomingRps) : '—',
+      value: metrics?.incomingRps,
       unit: 'req/s',
       icon: Radio,
       tone: 'cyan',
     },
     {
       title: 'Throughput',
-      value: metrics ? number.format(metrics.throughput) : '—',
+      value: metrics?.throughput,
       unit: 'req/s',
       icon: Activity,
       tone: 'green',
     },
     {
       title: 'P95 latency',
-      value: metrics ? number.format(metrics.p95Ms) : '—',
+      value: metrics?.p95Ms,
       unit: 'ms',
       icon: Timer,
       tone: 'violet',
     },
     {
       title: 'Error rate',
-      value: metrics ? percent(metrics.errorRate) : '—',
+      value: metrics?.errorRate,
       unit: '',
+      format: percent,
       icon: AlertTriangle,
       tone: 'amber',
     },
@@ -48,12 +50,15 @@ export function MetricsBar({ view }: { view?: EngineView }) {
           <div>
             <card.icon size={14} className={card.tone} /> {card.title}
           </div>
-          <strong>{card.value}</strong> <span>{card.unit}</span>
+          <strong>
+            <AnimatedNumber value={card.value} format={card.format ?? number.format} />
+          </strong>{' '}
+          <span>{card.unit}</span>
         </div>
       ))}
     </section>
   )
-}
+})
 
 interface ObservationProps {
   scenario: Scenario
@@ -67,7 +72,7 @@ interface ObservationProps {
   light: boolean
 }
 
-export function Observability({
+export const Observability = memo(function Observability({
   scenario,
   view,
   trace,
@@ -348,4 +353,4 @@ export function Observability({
       </div>
     </section>
   )
-}
+})

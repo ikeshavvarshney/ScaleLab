@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { RefObject } from 'react'
+import type { CSSProperties, RefObject } from 'react'
 import { ReactFlowProvider } from '@xyflow/react'
 import {
   ArrowDownToLine,
@@ -36,6 +36,7 @@ import { importScenario, limits, parseScenario } from '@scalelab/schema'
 import type { ArchitectureNode, Fault, Scenario } from '@scalelab/schema'
 import type { Checkpoint, EngineView, Failure, Trace } from '@scalelab/engine'
 import { addCatalogCache, component, example, exampleNames, link } from '../../../scenarios/catalog'
+import { AnimatedNumber } from './animated-number'
 import { Canvas, componentDragPrefix, componentDragType, componentLibrary } from './canvas'
 import type { GraphHighlight } from './canvas'
 import { CompareDialog, FaultDialog, RegressionRules, failureOptions } from './dialogs'
@@ -43,7 +44,7 @@ import { Inspector, NumberField } from './inspector'
 import { IncidentDialog } from './incident-dialog'
 import { MetricsBar, Observability } from './observability'
 import type { Sample } from './charts'
-import type { IncidentReport, WorkerCommand, WorkerUpdate } from './protocol'
+import type { CanvasFrame, IncidentReport, WorkerCommand, WorkerUpdate } from './protocol'
 import { projects, useEditor } from './store'
 import type { SavedProject } from './store'
 import { readTheme } from './theme'
@@ -54,6 +55,16 @@ type Dialog = 'faults' | 'json' | 'compare' | 'settings' | 'help' | 'minimize' |
 const noTraffic = new Map<string, number>()
 const emptyMetrics: EngineView['components'] = []
 const JsonDialog = lazy(() => import('./json-dialog'))
+
+function linkActivity(frame: CanvasFrame, previous?: CanvasFrame | null) {
+  const earlier = new Map(previous?.links.map((link) => [link.id, link.transferred]))
+  const activity = new Map<string, number>()
+  for (const link of frame.links) {
+    const count = Math.max(link.active, link.transferred - (earlier.get(link.id) ?? 0))
+    if (!link.partitioned && count > 0) activity.set(link.id, count)
+  }
+  return activity
+}
 
 function simulationSignature(scenario: Scenario) {
   return JSON.stringify({
@@ -83,6 +94,11 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
   const [playing, setPlaying] = useState(false)
   const [stopped, setStopped] = useState(false)
   const [activeLinks, setActiveLinks] = useState(noTraffic)
+  const [canvasLoop, setCanvasLoop] = useState<{
+    frame: CanvasFrame
+    playing: boolean
+    traffic: ReadonlyMap<string, number>
+  }>()
   const [speed, setSpeed] = useState(2)
   const [status, setStatus] = useState('Loading draft')
   const [ready, setReady] = useState(false)
@@ -104,6 +120,7 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
   const checkpoint = useRef<Checkpoint>(null)
   const loadedSignature = useRef<string>(null)
   const previousView = useRef<EngineView>(null)
+  const previousLoop = useRef<CanvasFrame>(null)
   const [bookmark, setBookmark] = useState<Checkpoint>()
   const file = useRef<HTMLInputElement>(null)
   const idCounter = useRef(0)
@@ -116,6 +133,9 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
     }
   }, [scenario])
   const send = useCallback((command: WorkerCommand) => worker.current?.postMessage(command), [])
+  const requestTrace = useCallback((id: string) => send({ type: 'trace', id }), [send])
+  const seek = useCallback((time: number) => send({ type: 'seek', time }), [send])
+  const openIncident = useCallback(() => setDialog('incident'), [])
 
   useEffect(() => {
     const instance = new Worker(new URL('./simulation.worker.ts', import.meta.url), { type: 'module' })
@@ -123,22 +143,8 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
     instance.onmessage = ({ data }: MessageEvent<WorkerUpdate>) => {
       switch (data.type) {
         case 'view':
-          {
-            const last = previousView.current
-            previousView.current = data.view
-            if (data.playing) {
-              const previous = new Map(last?.links.map((link) => [link.id, link.transferred]))
-              const current = new Map<string, number>()
-              for (const link of data.view.links) {
-                const transfers = link.transferred - (previous.get(link.id) ?? link.transferred)
-                const activity = Math.max(link.active, transfers)
-                if (!link.partitioned && activity > 0) current.set(link.id, activity)
-              }
-              setActiveLinks(current)
-            } else {
-              setActiveLinks(noTraffic)
-            }
-          }
+          setActiveLinks(data.playing ? linkActivity(data.view, previousView.current) : noTraffic)
+          previousView.current = data.view
           checkpoint.current = data.checkpoint
           setView(data.view)
           setPlaying(data.playing)
@@ -148,6 +154,20 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
             const retained = previous.filter((sample) => sample.time < data.view.time)
             return [...retained.slice(-119), { time: data.view.time, metrics: data.view.metrics }]
           })
+          break
+        case 'canvas-frame':
+          setCanvasLoop(
+            data.frame
+              ? {
+                  frame: data.frame,
+                  playing: data.playing,
+                  traffic: data.playing
+                    ? linkActivity(data.frame, data.restarted ? null : previousLoop.current)
+                    : noTraffic,
+                }
+              : undefined,
+          )
+          previousLoop.current = data.frame ?? null
           break
         case 'trace':
           setTrace(data.trace)
@@ -166,6 +186,7 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
     instance.onerror = () => {
       setNotice('Simulation worker failed. Reload the workspace to retry.')
       setPlaying(false)
+      setCanvasLoop(undefined)
       setBusy(false)
     }
     return () => {
@@ -275,6 +296,10 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
   const node = scenario.nodes.find((item) => item.id === selected)
   const edge = scenario.edges.find((item) => item.id === selected)
   const metric = view?.components.find((item) => item.id === selected)
+  const graph = canvasLoop?.frame ?? view
+  const graphPlaying = Boolean(validation.data && (playing || canvasLoop?.playing))
+  const graphTraffic = canvasLoop?.traffic ?? activeLinks
+  const recordedTime = Math.min(view?.time ?? 0, scenario.durationMs)
   const refreshProjects = () =>
     projects
       .list()
@@ -439,10 +464,10 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
     }
     instance.postMessage(command)
   }
-  const highlight = (ids: string[], kind: GraphHighlight['kind'] = 'context') => {
+  const highlight = useCallback((ids: string[], kind: GraphHighlight['kind'] = 'context') => {
     setHighlighted({ ids: new Set(ids), kind })
     if (kind === 'context' && ids.length === 1) select(ids[0])
-  }
+  }, [])
   const projectFileName = `${
     scenario.name
       .toLowerCase()
@@ -722,7 +747,7 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
             </IconButton>
             <IconButton
               label="Stop simulation"
-              disabled={!validation.data || stopped || !playing}
+              disabled={!validation.data || stopped || (!playing && !canvasLoop?.playing)}
               onClick={() => send({ type: 'stop' })}
             >
               <Square size={14} />
@@ -767,16 +792,31 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
               <span>
                 {scenario.nodes.length} components · {scenario.edges.length} links
               </span>
-              {playing && activeLinks.size > 0 && (
-                <span className="canvas-traffic-label" title="Dots sample observed link activity">
+              {graphPlaying && graphTraffic.size > 0 && (
+                <span className="canvas-traffic-label" title="Arrows sample observed link activity">
                   <span />
                   Request flow
+                </span>
+              )}
+              {validation.data && view?.state === 'finished' && (
+                <button
+                  type="button"
+                  className="text-button canvas-action"
+                  onClick={() => send({ type: 'toggle-canvas-loop' })}
+                >
+                  {canvasLoop?.playing ? <Pause size={12} /> : <Play size={12} />}
+                  {canvasLoop?.playing ? 'Pause canvas loop' : 'Play canvas loop'}
+                </button>
+              )}
+              {canvasLoop && (
+                <span className="mono" aria-label="Canvas replay time" data-time={canvasLoop.frame.time}>
+                  <AnimatedNumber value={canvasLoop.frame.time} format={seconds} />
                 </span>
               )}
               {highlighted && (
                 <button
                   type="button"
-                  className="text-button clear-graph-highlight"
+                  className="text-button canvas-action"
                   onClick={() => setHighlighted(undefined)}
                 >
                   <X size={12} /> Clear highlight
@@ -786,14 +826,14 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
             <ReactFlowProvider>
               <Canvas
                 scenario={scenario}
-                metrics={validation.data ? (view?.components ?? emptyMetrics) : emptyMetrics}
+                metrics={validation.data ? (graph?.components ?? emptyMetrics) : emptyMetrics}
                 selected={selected}
-                playing={playing && Boolean(validation.data)}
+                playing={graphPlaying}
                 highlighted={highlighted}
                 structuralKey={fitKey}
                 select={select}
-                links={validation.data ? (view?.links ?? []) : []}
-                traffic={activeLinks}
+                links={validation.data ? (graph?.links ?? []) : []}
+                traffic={graphTraffic}
                 theme={theme}
                 move={move}
                 add={add}
@@ -809,17 +849,28 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
           </div>
           <div className="scrubber">
             <Clock3 size={14} />
-            <span className="mono">{seconds(view?.time ?? 0)}</span>
-            <input
-              type="range"
-              aria-label="Seek virtual time"
-              min={0}
-              max={scenario.durationMs}
-              step={1}
-              value={Math.min(view?.time ?? 0, scenario.durationMs)}
-              disabled={!validation.data}
-              onChange={(event) => send({ type: 'seek', time: Number(event.target.value) })}
-            />
+            <span className="mono recorded-time" title="Recorded run time">
+              <AnimatedNumber value={recordedTime} format={seconds} />
+            </span>
+            <div
+              className="recorded-progress"
+              style={{ '--position': recordedTime / scenario.durationMs } as CSSProperties}
+            >
+              <div className="recorded-progress-track" aria-hidden="true">
+                <span className="recorded-progress-fill" />
+                <span className="recorded-progress-thumb" />
+              </div>
+              <input
+                type="range"
+                aria-label="Seek virtual time"
+                min={0}
+                max={scenario.durationMs}
+                step={1}
+                value={recordedTime}
+                disabled={!validation.data}
+                onChange={(event) => seek(Number(event.target.value))}
+              />
+            </div>
             <span className="mono">{seconds(scenario.durationMs)}</span>
             <IconButton
               label="Save replay checkpoint"
@@ -845,10 +896,10 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
             scenario={scenario}
             view={validation.data ? view : undefined}
             trace={trace}
-            getTrace={(id) => send({ type: 'trace', id })}
-            seek={(time) => send({ type: 'seek', time })}
+            getTrace={requestTrace}
+            seek={seek}
             highlight={highlight}
-            openIncident={validation.data && scenario.faults.length ? () => setDialog('incident') : undefined}
+            openIncident={validation.data && scenario.faults.length ? openIncident : undefined}
             samples={samples}
             light={theme === 'light'}
           />

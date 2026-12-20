@@ -21,7 +21,7 @@ Open the URL printed by Vite and choose **Open workbench**. A fresh workspace st
 
 ## Try the flash sale
 
-1. Run at 8× speed and follow the sampled request flow along active links. Open **Bottlenecks** and select a reported component to highlight it.
+1. Run at 8× speed and follow the forward arrows along active links. The canvas loops after the first pass while recorded telemetry stays fixed. Open **Bottlenecks** and select a reported component to highlight it.
 2. In **Compare**, pin the current architecture. Add instances to both checkout servers, then run the comparison. Saturation shifts to the database.
 3. Select the database and insert the catalog cache. Run again to inspect the hit ratio and database load.
 4. Schedule an application outage, run it, then select its timestamp in **Failures**. Use **Traces** to inspect the route and outcome of one request.

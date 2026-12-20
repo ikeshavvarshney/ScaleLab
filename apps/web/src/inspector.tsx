@@ -1,8 +1,11 @@
 import { Activity, Crosshair, GitBranch, MousePointer2, Trash2, Zap } from 'lucide-react'
 import type { ArchitectureNode, Link, Scenario } from '@scalelab/schema'
 import type { ComponentMetrics, LinkMetrics } from '@scalelab/engine'
+import { AnimatedNumber } from './animated-number'
 import { componentLibrary } from './canvas'
 import { Button, IconButton, percent } from './ui'
+
+const count = (value: number) => value.toFixed(0)
 
 export function NumberField({
   label,
@@ -454,22 +457,28 @@ export function Inspector({
                   set={(bandwidthKbps) => update({ bandwidthKbps })}
                 />
                 {linkMetric && (
-                  <dl className="details">
+                  <dl className="details" key={linkMetric.id}>
                     <div>
                       <dt>Link state</dt>
                       <dd>{linkMetric.partitioned ? 'Partitioned' : 'Connected'}</dd>
                     </div>
                     <div>
                       <dt>Active transfers</dt>
-                      <dd>{linkMetric.active}</dd>
+                      <dd>
+                        <AnimatedNumber value={linkMetric.active} format={count} />
+                      </dd>
                     </div>
                     <div>
                       <dt>Transfers started</dt>
-                      <dd>{linkMetric.transferred}</dd>
+                      <dd>
+                        <AnimatedNumber value={linkMetric.transferred} format={count} />
+                      </dd>
                     </div>
                     <div>
                       <dt>Link drops</dt>
-                      <dd>{linkMetric.dropped}</dd>
+                      <dd>
+                        <AnimatedNumber value={linkMetric.dropped} format={count} />
+                      </dd>
                     </div>
                     <div>
                       <dt>Configured now</dt>
@@ -486,7 +495,7 @@ export function Inspector({
                 <h3>
                   <Activity size={13} /> Component telemetry
                 </h3>
-                <dl className="details">
+                <dl className="details" key={metric.id}>
                   <div>
                     <dt>Status</dt>
                     <dd>{metric.status}</dd>
@@ -494,26 +503,34 @@ export function Inspector({
                   <div>
                     <dt>Active / queued</dt>
                     <dd>
-                      {metric.active} / {metric.queue}
+                      <AnimatedNumber value={metric.active} format={count} /> /{' '}
+                      <AnimatedNumber value={metric.queue} format={count} />
                     </dd>
                   </div>
                   <div>
                     <dt>Peak queue</dt>
-                    <dd>{metric.peakQueue}</dd>
+                    <dd>
+                      <AnimatedNumber value={metric.peakQueue} format={count} />
+                    </dd>
                   </div>
                   <div>
                     <dt>Average utilization</dt>
-                    <dd>{percent(metric.utilization)}</dd>
+                    <dd>
+                      <AnimatedNumber value={metric.utilization} format={percent} />
+                    </dd>
                   </div>
                   <div>
                     <dt>{node?.type === 'gateway' ? 'Rate-limit rejections' : 'Queue rejections'}</dt>
-                    <dd>{metric.rejected}</dd>
+                    <dd>
+                      <AnimatedNumber value={metric.rejected} format={count} />
+                    </dd>
                   </div>
                   {node?.type === 'cache' && (
                     <div>
                       <dt>Cache hits / misses</dt>
                       <dd>
-                        {metric.hits} / {metric.misses}
+                        <AnimatedNumber value={metric.hits} format={count} /> /{' '}
+                        <AnimatedNumber value={metric.misses} format={count} />
                       </dd>
                     </div>
                   )}
@@ -522,12 +539,15 @@ export function Inspector({
                       <div>
                         <dt>Stale reads / reads</dt>
                         <dd>
-                          {metric.staleReads} / {metric.replicaReads}
+                          <AnimatedNumber value={metric.staleReads} format={count} /> /{' '}
+                          <AnimatedNumber value={metric.replicaReads} format={count} />
                         </dd>
                       </div>
                       <div>
                         <dt>Observed lag</dt>
-                        <dd>{metric.replicationLagMs} ms</dd>
+                        <dd>
+                          <AnimatedNumber value={metric.replicationLagMs} format={count} /> ms
+                        </dd>
                       </div>
                     </>
                   )}

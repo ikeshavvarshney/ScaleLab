@@ -522,7 +522,7 @@ h3 {
   font-size: 11px;
   font-weight: 650;
 }
-.canvas-label .clear-graph-highlight {
+.canvas-label .canvas-action {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -588,6 +588,9 @@ h3 {
   width: 7px;
   height: 7px;
   border-radius: 50%;
+  transition:
+    background-color 180ms ease,
+    box-shadow 180ms ease;
   background: var(--green);
 }
 .status-dot.overloaded {
@@ -714,10 +717,76 @@ h3 {
   background: var(--panel);
   font-size: 10px;
 }
-.scrubber input[type='range'] {
+.recorded-time {
+  min-width: 7ch;
+  font-variant-numeric: tabular-nums;
+}
+.recorded-progress {
+  position: relative;
   min-width: 0;
   flex: 1;
-  accent-color: var(--accent);
+}
+.recorded-progress-track {
+  position: absolute;
+  inset: 50% 7px auto;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--line-light);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.recorded-progress-fill,
+.recorded-progress-thumb {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  transition: transform 210ms cubic-bezier(0.2, 0.7, 0.25, 1);
+}
+.recorded-progress-fill {
+  border-radius: inherit;
+  background: var(--accent);
+  transform: scaleX(var(--position));
+}
+.recorded-progress-thumb {
+  transform: translateX(calc(var(--position) * 100%));
+}
+.recorded-progress-thumb::before {
+  position: absolute;
+  inset: 50% auto auto 0;
+  width: 12px;
+  height: 12px;
+  transform: translate(-50%, -50%);
+  border: 2px solid var(--panel);
+  border-radius: 50%;
+  background: var(--accent);
+  content: '';
+}
+.recorded-progress:active .recorded-progress-track > span {
+  transition: none;
+}
+.recorded-progress input[type='range'] {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.recorded-progress input::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  opacity: 0;
+}
+.recorded-progress input::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  opacity: 0;
 }
 .scrubber .icon-button {
   width: 24px;

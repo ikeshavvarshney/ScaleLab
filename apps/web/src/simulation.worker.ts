@@ -8,6 +8,8 @@ let timer: ReturnType<typeof setInterval> | undefined
 let generation = 0
 let speed = 1
 let stopped = false
+let loop: Simulation | undefined
+let loopTimer: ReturnType<typeof setInterval> | undefined
 const frame = 250
 const send = (update: WorkerUpdate) => self.postMessage(update)
 
@@ -28,6 +30,27 @@ function pause() {
   timer = undefined
 }
 
+function pauseLoop(clear = false) {
+  if (loopTimer !== undefined) clearInterval(loopTimer)
+  loopTimer = undefined
+  if (clear) loop = undefined
+  send({ type: 'canvas-frame', frame: loop?.canvasSnapshot(), playing: false, restarted: false })
+}
+
+function playLoop() {
+  if (!scenario || simulation?.state !== 'finished' || loopTimer !== undefined) return
+  const configuration = scenario
+  const tick = () => {
+    const restarted = loop?.state !== 'running'
+    if (restarted) loop = new Simulation(configuration)
+    if (!loop) return
+    loop.advance(loop.time + frame * speed, 6_000)
+    send({ type: 'canvas-frame', frame: loop.canvasSnapshot(), playing: true, restarted })
+  }
+  loopTimer = setInterval(tick, frame)
+  tick()
+}
+
 function play() {
   if (timer !== undefined || simulation?.state !== 'running') return
   generation++
@@ -35,12 +58,14 @@ function play() {
     simulation?.advance(simulation.time + frame * speed, 6_000)
     if (simulation?.state !== 'running') pause()
     publish()
+    if (simulation?.state === 'finished') playLoop()
   }, frame)
 }
 
 function seek(time: number) {
   if (!scenario) return
   pause()
+  pauseLoop(true)
   const token = generation
   const instance = new Simulation(scenario)
   const target = Math.round(time)
@@ -64,6 +89,7 @@ self.onmessage = (message: MessageEvent<WorkerCommand>) => {
     switch (command.type) {
       case 'load':
         pause()
+        pauseLoop(true)
         stopped = false
         simulation = new Simulation(command.scenario)
         scenario = command.scenario
@@ -75,21 +101,29 @@ self.onmessage = (message: MessageEvent<WorkerCommand>) => {
         break
       case 'pause':
         pause()
+        if (loop) pauseLoop(true)
         publish()
+        break
+      case 'toggle-canvas-loop':
+        if (loopTimer === undefined) playLoop()
+        else pauseLoop()
         break
       case 'step':
         pause()
+        pauseLoop(true)
         stopped = false
         simulation?.step()
         publish()
         break
       case 'stop':
         pause()
+        pauseLoop(true)
         stopped = true
         publish()
         break
       case 'reset':
         pause()
+        pauseLoop(true)
         stopped = false
         if (scenario) simulation = new Simulation(scenario)
         publish()
@@ -102,6 +136,7 @@ self.onmessage = (message: MessageEvent<WorkerCommand>) => {
         break
       case 'restore':
         pause()
+        pauseLoop(true)
         stopped = false
         simulation = Simulation.restore(command.checkpoint)
         scenario = command.checkpoint.scenario

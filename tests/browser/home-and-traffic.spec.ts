@@ -46,28 +46,85 @@ test('moves sampled requests along active links and stops drawing them on pause 
   })
   await expect(page.getByLabel('Project name')).toHaveValue(scenario.name)
   const link = page.locator(`.react-flow__edge[data-id="${edge.id}"]`)
-  const dots = link.locator('.traffic-particles circle')
-  await expect(dots).toHaveCount(0)
+  const arrows = link.locator('.traffic-particle')
+  await expect(arrows).toHaveCount(0)
   await page.getByLabel('Simulation speed').selectOption('0.5')
   await page.getByRole('button', { name: 'Run', exact: true }).click()
-  await expect(dots.first()).toBeAttached()
-  const first = dots.first()
-  const position = (dot: SVGCircleElement) => {
-    const transform = dot.getCTM()
-    return transform ? [transform.e, transform.f] : undefined
-  }
-  const before = await first.evaluate(position)
-  expect(before).toBeDefined()
-  await expect.poll(() => first.evaluate(position)).not.toEqual(before)
+  await expect(arrows.first()).toBeAttached()
+  const movesForward = await arrows.first().evaluate(async (arrow: SVGGElement) => {
+    let before = arrow.getCTM()?.e ?? 0
+    for (let index = 0; index < 12; index++) {
+      await new Promise(requestAnimationFrame)
+      const after = arrow.getCTM()?.e ?? before
+      if (after > before) return true
+      before = after
+    }
+    return false
+  })
+  expect(movesForward).toBe(true)
 
   await page.getByRole('button', { name: 'Pause', exact: true }).click()
-  await expect(dots).toHaveCount(0)
+  await expect(arrows).toHaveCount(0)
   await page.getByRole('button', { name: 'Resume', exact: true }).click()
   await expect(link).toHaveClass(/partition-link/)
-  await expect(dots).toHaveCount(0)
+  await expect(arrows).toHaveCount(0)
   await page.getByRole('button', { name: 'Reset simulation' }).click()
   await expect(link).not.toHaveClass(/partition-link/)
-  await expect(dots).toHaveCount(0)
+  await expect(arrows).toHaveCount(0)
+})
+
+test('eases recorded progress and loops only the canvas after one pass', async ({ page }) => {
+  const scenario = { ...example(1), durationMs: 1800 }
+  const edge = scenario.edges[0]
+  scenario.faults = [{ kind: 'partition', atMs: 1200, target: edge.id }]
+  await page.goto('/#workbench')
+  await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
+  await page.getByLabel('Import scenario file').setInputFiles({
+    name: 'canvas-loop.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(scenario)),
+  })
+  const seek = page.getByRole('slider', { name: 'Seek virtual time' })
+  await expect(seek).toHaveAttribute('max', '1800')
+  const ingress = page
+    .getByRole('region', { name: 'Simulation metrics' })
+    .locator('.metric strong span')
+    .first()
+  await ingress.evaluate((value) => {
+    new MutationObserver(() => {
+      const rate = Number(value.textContent)
+      if (rate > 0 && rate < 79) value.setAttribute('data-interpolated', 'true')
+    }).observe(value, { childList: true })
+  })
+  await page.getByRole('button', { name: 'Run', exact: true }).click()
+  await page.waitForFunction(() =>
+    document
+      .querySelector('.recorded-progress-fill')
+      ?.getAnimations()
+      .some((animation) => animation.playState === 'running'),
+  )
+  await expect(page.getByText('Run complete', { exact: true })).toBeVisible()
+  const timeline = page.getByRole('tabpanel', { name: 'Timeline' })
+  const records = await timeline.locator('tbody').textContent()
+  const eventCount = await page.locator('.event-count').textContent()
+  const link = page.locator(`.react-flow__edge[data-id="${edge.id}"]`)
+  const pauseLoop = page.getByRole('button', { name: 'Pause canvas loop' })
+  await expect(pauseLoop).toBeVisible()
+  await expect(link.locator('.traffic-particle').first()).toBeAttached()
+  await expect(link).toHaveClass(/partition-link/)
+  await expect(link.locator('.traffic-particle').first()).toBeAttached()
+  await expect(seek).toHaveValue('1800')
+  await expect(ingress).toHaveAttribute('data-interpolated', 'true')
+  await expect(timeline.locator('tbody')).toHaveText(records!)
+  await expect(page.locator('.event-count')).toHaveText(eventCount!)
+
+  await pauseLoop.click()
+  await expect(link.locator('.traffic-particle')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Play canvas loop' }).click()
+  await expect(pauseLoop).toBeVisible()
+  await seek.press('Home')
+  await expect(seek).toHaveValue('0')
+  await expect(pauseLoop).toHaveCount(0)
 })
 
 test('shows link activity without moving particles in reduced-motion mode', async ({ page }) => {
@@ -77,4 +134,5 @@ test('shows link activity without moving particles in reduced-motion mode', asyn
   await page.getByRole('button', { name: 'Run', exact: true }).click()
   await expect(page.locator('.react-flow__edge.active-link').first()).toBeAttached()
   await expect(page.locator('.traffic-particles')).toHaveCount(0)
+  await expect(page.locator('.recorded-progress-fill')).toHaveCSS('transition-duration', '0s')
 })

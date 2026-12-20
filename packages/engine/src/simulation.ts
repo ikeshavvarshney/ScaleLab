@@ -311,6 +311,22 @@ export class Simulation {
     return trace && structuredClone(trace)
   }
 
+  canvasSnapshot(): Pick<EngineView, 'time' | 'components' | 'links'> {
+    return {
+      time: this.clock,
+      components: Array.from(this.nodes.values(), (node) => this.componentMetrics(node)),
+      links: Array.from(this.edges.values(), (link) => ({
+        id: link.spec.id,
+        active: link.inFlight,
+        transferred: link.transferred,
+        dropped: link.dropped,
+        partitioned: link.partitioned,
+        latencyMs: link.latencyMs,
+        loss: link.loss,
+      })),
+    }
+  }
+
   snapshot(includeTimeline = true): EngineView {
     const metrics = this.metrics()
     const traces: EngineView['traces'] = []
@@ -328,21 +344,14 @@ export class Simulation {
         }
       }
     }
+    const { time, components, links } = this.canvasSnapshot()
     return {
-      time: this.clock,
+      time,
       processed: this.eventCount,
       state: this.status,
       metrics,
-      components: Array.from(this.nodes.values(), (node) => this.componentMetrics(node)),
-      links: Array.from(this.edges.values(), (link) => ({
-        id: link.spec.id,
-        active: link.inFlight,
-        transferred: link.transferred,
-        dropped: link.dropped,
-        partitioned: link.partitioned,
-        latencyMs: link.latencyMs,
-        loss: link.loss,
-      })),
+      components,
+      links,
       timeline: includeTimeline ? this.history.last(300) : [],
       failureTimeline: includeTimeline
         ? [...this.faultHistory.last(limits.faults + 100), ...this.failureHistory.last(300)].sort(

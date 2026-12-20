@@ -2,6 +2,7 @@ import type { Checkpoint, EngineView, Failure, TimelineEvent, Trace } from '@sca
 import type { Scenario } from '@scalelab/schema'
 
 type RunSummary = Pick<EngineView, 'time' | 'state' | 'metrics'>
+export type CanvasFrame = Pick<EngineView, 'time' | 'components' | 'links'>
 
 export interface IncidentReport {
   withoutSchedule: RunSummary
@@ -12,6 +13,7 @@ export interface IncidentReport {
 export type WorkerCommand =
   | { type: 'load'; scenario: Scenario }
   | { type: 'play' | 'pause' | 'step' | 'stop' | 'reset' }
+  | { type: 'toggle-canvas-loop' }
   | { type: 'speed'; value: number }
   | { type: 'seek'; time: number }
   | { type: 'restore'; checkpoint: Checkpoint }
@@ -22,6 +24,7 @@ export type WorkerCommand =
 
 export type WorkerUpdate =
   | { type: 'view'; view: EngineView; playing: boolean; stopped: boolean; checkpoint: Checkpoint }
+  | { type: 'canvas-frame'; frame?: CanvasFrame; playing: boolean; restarted: boolean }
   | { type: 'trace'; trace?: Trace }
   | { type: 'comparison'; baseline: EngineView; variant: EngineView }
   | { type: 'incident-reported'; report: IncidentReport }

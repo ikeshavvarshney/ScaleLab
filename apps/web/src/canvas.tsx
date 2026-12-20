@@ -7,6 +7,7 @@ import {
   Controls,
   getSmoothStepPath,
   Handle,
+  MarkerType,
   MiniMap,
   Position,
   ReactFlow,
@@ -30,6 +31,7 @@ import type { ComponentMetrics, LinkMetrics } from '@scalelab/engine'
 import type { ArchitectureNode, Scenario } from '@scalelab/schema'
 import { useReducedMotion } from 'motion/react'
 import { percent } from './ui'
+import { AnimatedNumber } from './animated-number'
 
 export const componentLibrary = {
   traffic: { label: 'Traffic generator', icon: Activity, color: 'cyan' },
@@ -83,7 +85,7 @@ function ArchitectureCard({ data, selected }: NodeProps<CanvasNode>) {
       <strong>{spec.name}</strong>
       <div className="node-meta">
         <span>{value}</span>
-        {Boolean(metric?.capacity) && <span>{percent(metric!.utilization)}</span>}
+        {Boolean(metric?.capacity) && <AnimatedNumber value={metric!.utilization} format={percent} />}
       </div>
       {spec.type !== 'database' && spec.type !== 'replica' && spec.type !== 'worker' && (
         <Handle type="source" position={Position.Right} />
@@ -116,14 +118,16 @@ function TrafficLink({
       {data && data.particles > 0 && (
         <g className="traffic-particles" aria-hidden="true">
           {Array.from({ length: data.particles }, (_, index) => (
-            <circle key={index} r={2.7}>
+            <g key={index} className="traffic-particle">
+              <path d="M-8 -3.5 0 0 -8 3.5 -5.4 0Z" />
               <animateMotion
                 path={path}
+                rotate="auto"
                 dur={`${data.duration}ms`}
                 begin={`${-(index * data.duration) / data.particles}ms`}
                 repeatCount="indefinite"
               />
-            </circle>
+            </g>
           ))}
         </g>
       )}
@@ -219,6 +223,10 @@ export function Canvas(props: CanvasProps) {
       target: edge.target,
       type: 'traffic',
       selected: selected === edge.id,
+      markerEnd:
+        playing && traffic.has(edge.id)
+          ? { type: MarkerType.ArrowClosed, color: 'var(--accent)' }
+          : undefined,
       data: {
         particles: particles.get(edge.id) ?? 0,
         // The display speed is illustrative. Inspect a request trace for measured link timing.
