@@ -81,6 +81,7 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
   const { scenario, edit, undo, redo, past, future, open } = useEditor()
   const [theme, setTheme] = useState<'dark' | 'light'>(readTheme)
   const [pane, setPane] = useState<Pane>('components')
+  const [telemetryOpen, setTelemetryOpen] = useState(true)
   const [search, setSearch] = useState('')
   const [selected, select] = useState<string | undefined>('traffic')
   const [highlighted, setHighlighted] = useState<GraphHighlight>()
@@ -561,7 +562,192 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
         />
       </header>
 
-      <div className="main-grid">
+      <section className="command-deck" aria-label="Simulation controls and metrics">
+        <div className="runbar">
+          <Button className="primary run-button" onClick={run} disabled={!validation.data}>
+            {playing ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" />}
+            {playing
+              ? 'Pause'
+              : stopped || view?.state === 'finished' || view?.state === 'budget'
+                ? 'Run again'
+                : view?.processed
+                  ? 'Resume'
+                  : 'Run'}
+          </Button>
+          <IconButton
+            label="Step one event"
+            disabled={!validation.data}
+            onClick={() => send({ type: 'step' })}
+          >
+            <SkipForward size={16} />
+          </IconButton>
+          <IconButton
+            label="Stop simulation"
+            disabled={!validation.data || stopped || (!playing && !canvasLoop?.playing)}
+            onClick={() => send({ type: 'stop' })}
+          >
+            <Square size={14} />
+          </IconButton>
+          <IconButton
+            label="Reset simulation"
+            disabled={!validation.data}
+            onClick={() => send({ type: 'reset' })}
+          >
+            <RotateCcw size={15} />
+          </IconButton>
+          <select
+            className="speed"
+            aria-label="Simulation speed"
+            value={speed}
+            onChange={(event) => setSpeed(Number(event.target.value))}
+          >
+            {[0.25, 0.5, 1, 2, 4, 8].map((value) => (
+              <option key={value} value={value}>
+                {value}×
+              </option>
+            ))}
+          </select>
+          <span className="runbar-divider" aria-hidden="true" />
+          <Button onClick={() => openFault()}>
+            <Zap size={15} />{' '}
+            <span>Faults{scenario.faults.length ? ` (${scenario.faults.length})` : ''}</span>
+          </Button>
+          <Button onClick={() => setDialog('compare')}>
+            <GitCompareArrows size={15} /> <span>Compare</span>
+          </Button>
+          <IconButton label="Simulation settings" onClick={() => setDialog('settings')}>
+            <Settings2 size={16} />
+          </IconButton>
+        </div>
+        <MetricsBar view={validation.data ? view : undefined} />
+      </section>
+
+      <div className="main-grid" data-telemetry-open={telemetryOpen}>
+        <div className="center">
+          <div className="canvas">
+            <div className="canvas-label">
+              <span className="canvas-tag">
+                <Code2 size={13} /> Architecture
+              </span>
+              <span>
+                {scenario.nodes.length} components · {scenario.edges.length} links
+              </span>
+              {graphPlaying && graphTraffic.size > 0 && (
+                <span className="canvas-traffic-label" title="Arrows sample observed link activity">
+                  <span />
+                  Request flow
+                </span>
+              )}
+              {validation.data && view?.state === 'finished' && (
+                <button
+                  type="button"
+                  className="text-button canvas-action"
+                  onClick={() => send({ type: 'toggle-canvas-loop' })}
+                >
+                  {canvasLoop?.playing ? <Pause size={12} /> : <Play size={12} />}
+                  {canvasLoop?.playing ? 'Pause canvas loop' : 'Play canvas loop'}
+                </button>
+              )}
+              {canvasLoop && (
+                <span className="mono" aria-label="Canvas replay time" data-time={canvasLoop.frame.time}>
+                  <AnimatedNumber value={canvasLoop.frame.time} format={seconds} />
+                </span>
+              )}
+              {highlighted && (
+                <button
+                  type="button"
+                  className="text-button canvas-action"
+                  onClick={() => setHighlighted(undefined)}
+                >
+                  <X size={12} /> Clear highlight
+                </button>
+              )}
+            </div>
+            <ReactFlowProvider>
+              <Canvas
+                scenario={scenario}
+                metrics={validation.data ? (graph?.components ?? emptyMetrics) : emptyMetrics}
+                selected={selected}
+                playing={graphPlaying}
+                highlighted={highlighted}
+                structuralKey={fitKey}
+                select={select}
+                links={validation.data ? (graph?.links ?? []) : []}
+                traffic={graphTraffic}
+                theme={theme}
+                move={move}
+                add={add}
+                connect={connect}
+              />
+            </ReactFlowProvider>
+            {validation.error && (
+              <details className="validation">
+                <summary>Architecture needs attention</summary>
+                <pre>{validation.error}</pre>
+              </details>
+            )}
+          </div>
+          <div className="scrubber">
+            <Clock3 size={14} />
+            <span className="mono recorded-time" title="Recorded run time">
+              <AnimatedNumber value={recordedTime} format={seconds} />
+            </span>
+            <div
+              className="recorded-progress"
+              style={{ '--position': recordedTime / scenario.durationMs } as CSSProperties}
+            >
+              <div className="recorded-progress-track" aria-hidden="true">
+                <span className="recorded-progress-fill" />
+                <span className="recorded-progress-thumb" />
+              </div>
+              <input
+                type="range"
+                aria-label="Seek virtual time"
+                min={0}
+                max={scenario.durationMs}
+                step={1}
+                value={recordedTime}
+                disabled={!validation.data}
+                onChange={(event) => seek(Number(event.target.value))}
+              />
+            </div>
+            <span className="mono">{seconds(scenario.durationMs)}</span>
+            <IconButton
+              label="Save replay checkpoint"
+              onClick={() => {
+                if (checkpoint.current) {
+                  setBookmark(checkpoint.current)
+                  setNotice('Replay checkpoint saved for this run.')
+                }
+              }}
+              disabled={!validation.data || !view?.processed}
+            >
+              <Save size={14} />
+            </IconButton>
+            <IconButton
+              label="Restore replay checkpoint"
+              disabled={!bookmark}
+              onClick={() => bookmark && send({ type: 'restore', checkpoint: bookmark })}
+            >
+              <Undo2 size={14} />
+            </IconButton>
+          </div>
+        </div>
+
+        <Observability
+          scenario={scenario}
+          view={validation.data ? view : undefined}
+          trace={trace}
+          getTrace={requestTrace}
+          seek={seek}
+          highlight={highlight}
+          openIncident={validation.data && scenario.faults.length ? openIncident : undefined}
+          expanded={telemetryOpen}
+          onExpandedChange={setTelemetryOpen}
+          samples={samples}
+          light={theme === 'light'}
+        />
+
         <aside className="library pane">
           <div className="pane-heading">
             <Layers3 size={15} />
@@ -571,16 +757,18 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
             <Button
               className={pane === 'components' ? 'active' : ''}
               onClick={() => setPane('components')}
-              title="Components"
+              aria-pressed={pane === 'components'}
+              aria-label="Build components"
             >
-              <Layers3 size={15} />
+              <Layers3 size={14} /> <span>Build</span>
             </Button>
             <Button
               className={pane === 'examples' ? 'active' : ''}
               onClick={() => setPane('examples')}
-              title="Examples"
+              aria-pressed={pane === 'examples'}
+              aria-label="Examples"
             >
-              <ScanLine size={15} />
+              <ScanLine size={14} /> <span>Examples</span>
             </Button>
             <Button
               className={pane === 'projects' ? 'active' : ''}
@@ -588,9 +776,10 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
                 setPane('projects')
                 void refreshProjects()
               }}
-              title="Saved projects"
+              aria-pressed={pane === 'projects'}
+              aria-label="Saved projects"
             >
-              <FolderOpen size={15} />
+              <FolderOpen size={14} /> <span>Saved</span>
             </Button>
           </div>
           {pane === 'components' && (
@@ -725,184 +914,6 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
           </div>
         </aside>
 
-        <div className="center">
-          <div className="runbar">
-            <Button className="primary run-button" onClick={run} disabled={!validation.data}>
-              {playing ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" />}
-              {playing
-                ? 'Pause'
-                : stopped || view?.state === 'finished' || view?.state === 'budget'
-                  ? 'Run again'
-                  : view?.processed
-                    ? 'Resume'
-                    : 'Run'}
-            </Button>
-            <IconButton
-              label="Step one event"
-              disabled={!validation.data}
-              onClick={() => send({ type: 'step' })}
-            >
-              <SkipForward size={16} />
-            </IconButton>
-            <IconButton
-              label="Stop simulation"
-              disabled={!validation.data || stopped || (!playing && !canvasLoop?.playing)}
-              onClick={() => send({ type: 'stop' })}
-            >
-              <Square size={14} />
-            </IconButton>
-            <IconButton
-              label="Reset simulation"
-              disabled={!validation.data}
-              onClick={() => send({ type: 'reset' })}
-            >
-              <RotateCcw size={15} />
-            </IconButton>
-            <select
-              className="speed"
-              aria-label="Simulation speed"
-              value={speed}
-              onChange={(event) => setSpeed(Number(event.target.value))}
-            >
-              {[0.25, 0.5, 1, 2, 4, 8].map((value) => (
-                <option key={value} value={value}>
-                  {value}×
-                </option>
-              ))}
-            </select>
-            <span className="runbar-spacer" />
-            <Button onClick={() => openFault()}>
-              <Zap size={15} />{' '}
-              <span>Faults{scenario.faults.length ? ` (${scenario.faults.length})` : ''}</span>
-            </Button>
-            <Button onClick={() => setDialog('compare')}>
-              <GitCompareArrows size={15} /> <span>Compare</span>
-            </Button>
-            <IconButton label="Simulation settings" onClick={() => setDialog('settings')}>
-              <Settings2 size={16} />
-            </IconButton>
-          </div>
-          <MetricsBar view={validation.data ? view : undefined} />
-          <div className="canvas">
-            <div className="canvas-label">
-              <span className="canvas-tag">
-                <Code2 size={13} /> Architecture
-              </span>
-              <span>
-                {scenario.nodes.length} components · {scenario.edges.length} links
-              </span>
-              {graphPlaying && graphTraffic.size > 0 && (
-                <span className="canvas-traffic-label" title="Arrows sample observed link activity">
-                  <span />
-                  Request flow
-                </span>
-              )}
-              {validation.data && view?.state === 'finished' && (
-                <button
-                  type="button"
-                  className="text-button canvas-action"
-                  onClick={() => send({ type: 'toggle-canvas-loop' })}
-                >
-                  {canvasLoop?.playing ? <Pause size={12} /> : <Play size={12} />}
-                  {canvasLoop?.playing ? 'Pause canvas loop' : 'Play canvas loop'}
-                </button>
-              )}
-              {canvasLoop && (
-                <span className="mono" aria-label="Canvas replay time" data-time={canvasLoop.frame.time}>
-                  <AnimatedNumber value={canvasLoop.frame.time} format={seconds} />
-                </span>
-              )}
-              {highlighted && (
-                <button
-                  type="button"
-                  className="text-button canvas-action"
-                  onClick={() => setHighlighted(undefined)}
-                >
-                  <X size={12} /> Clear highlight
-                </button>
-              )}
-            </div>
-            <ReactFlowProvider>
-              <Canvas
-                scenario={scenario}
-                metrics={validation.data ? (graph?.components ?? emptyMetrics) : emptyMetrics}
-                selected={selected}
-                playing={graphPlaying}
-                highlighted={highlighted}
-                structuralKey={fitKey}
-                select={select}
-                links={validation.data ? (graph?.links ?? []) : []}
-                traffic={graphTraffic}
-                theme={theme}
-                move={move}
-                add={add}
-                connect={connect}
-              />
-            </ReactFlowProvider>
-            {validation.error && (
-              <details className="validation">
-                <summary>Architecture needs attention</summary>
-                <pre>{validation.error}</pre>
-              </details>
-            )}
-          </div>
-          <div className="scrubber">
-            <Clock3 size={14} />
-            <span className="mono recorded-time" title="Recorded run time">
-              <AnimatedNumber value={recordedTime} format={seconds} />
-            </span>
-            <div
-              className="recorded-progress"
-              style={{ '--position': recordedTime / scenario.durationMs } as CSSProperties}
-            >
-              <div className="recorded-progress-track" aria-hidden="true">
-                <span className="recorded-progress-fill" />
-                <span className="recorded-progress-thumb" />
-              </div>
-              <input
-                type="range"
-                aria-label="Seek virtual time"
-                min={0}
-                max={scenario.durationMs}
-                step={1}
-                value={recordedTime}
-                disabled={!validation.data}
-                onChange={(event) => seek(Number(event.target.value))}
-              />
-            </div>
-            <span className="mono">{seconds(scenario.durationMs)}</span>
-            <IconButton
-              label="Save replay checkpoint"
-              onClick={() => {
-                if (checkpoint.current) {
-                  setBookmark(checkpoint.current)
-                  setNotice('Replay checkpoint saved for this run.')
-                }
-              }}
-              disabled={!validation.data || !view?.processed}
-            >
-              <Save size={14} />
-            </IconButton>
-            <IconButton
-              label="Restore replay checkpoint"
-              disabled={!bookmark}
-              onClick={() => bookmark && send({ type: 'restore', checkpoint: bookmark })}
-            >
-              <Undo2 size={14} />
-            </IconButton>
-          </div>
-          <Observability
-            scenario={scenario}
-            view={validation.data ? view : undefined}
-            trace={trace}
-            getTrace={requestTrace}
-            seek={seek}
-            highlight={highlight}
-            openIncident={validation.data && scenario.faults.length ? openIncident : undefined}
-            samples={samples}
-            light={theme === 'light'}
-          />
-        </div>
         <Inspector
           scenario={scenario}
           node={node}

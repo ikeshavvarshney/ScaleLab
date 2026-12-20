@@ -149,7 +149,7 @@ svg {
   height: 100dvh;
   min-height: 560px;
   display: grid;
-  grid-template-rows: 54px minmax(0, 1fr) 29px;
+  grid-template-rows: 56px auto minmax(0, 1fr) 30px;
   overflow: hidden;
 }
 .topbar,
@@ -262,8 +262,13 @@ svg {
 }
 .main-grid {
   display: grid;
-  grid-template-columns: 213px minmax(0, 1fr) 248px;
+  grid-template-columns: 220px minmax(0, 1fr) 264px;
+  grid-template-rows: minmax(0, 1fr) clamp(144px, 24dvh, 252px);
+  grid-template-areas: 'library canvas inspector' 'library telemetry telemetry';
   min-height: 0;
+}
+.main-grid[data-telemetry-open='false'] {
+  grid-template-rows: minmax(0, 1fr) 40px;
 }
 .pane {
   background: var(--panel);
@@ -271,12 +276,14 @@ svg {
   min-height: 0;
 }
 .library {
+  grid-area: library;
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--line);
   overflow: auto;
 }
 .inspector {
+  grid-area: inspector;
   border-left: 1px solid var(--line);
   display: flex;
   flex-direction: column;
@@ -299,6 +306,11 @@ svg {
   padding: 11px 12px 7px;
 }
 .library-tabs .button {
+  flex-direction: column;
+  gap: 4px;
+  min-height: 44px;
+  padding-inline: 4px;
+  font-size: 10px;
   color: var(--muted);
 }
 .library-tabs .active {
@@ -437,17 +449,24 @@ h3 {
   justify-content: space-between;
 }
 .center {
+  grid-area: canvas;
   min-width: 0;
   overflow: hidden;
   min-height: 0;
   display: grid;
-  grid-template-rows: 45px 77px minmax(150px, 1fr) 38px minmax(124px, 26%);
+  grid-template-rows: minmax(0, 1fr) 36px;
 }
-.runbar {
-  gap: 5px;
-  padding: 0 11px;
+.command-deck {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   background: var(--panel);
   border-bottom: 1px solid var(--line);
+  min-height: 58px;
+}
+.runbar {
+  gap: 6px;
+  padding: 8px 16px;
+  border-inline-end: 1px solid var(--line);
   min-width: 0;
 }
 .run-button {
@@ -459,18 +478,21 @@ h3 {
   font-family: var(--mono);
   color: var(--muted);
 }
-.runbar-spacer {
-  flex: 1;
+.runbar-divider {
+  flex: none;
+  width: 1px;
+  height: 22px;
+  margin-inline: 6px;
+  background: var(--line);
 }
 .metrics-bar {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
+  min-width: 0;
 }
 .metric {
   min-width: 0;
-  padding: 10px 13px;
+  padding: 8px 16px;
   border-right: 1px solid var(--line);
 }
 .metric:last-child {
@@ -483,13 +505,13 @@ h3 {
   color: var(--muted);
   font-size: 11px;
   white-space: nowrap;
-  margin-bottom: 5px;
+  margin-bottom: 3px;
 }
 .metric strong {
   color: var(--text);
   font-family: var(--mono);
-  font-size: clamp(16px, 1.8vw, 25px);
-  letter-spacing: -0.065em;
+  font-size: 18px;
+  letter-spacing: -0.035em;
 }
 .metric > span {
   font-family: var(--mono);
@@ -895,24 +917,39 @@ h3 {
   padding-left: 16px;
 }
 .observability {
+  grid-area: telemetry;
+  min-width: 0;
   min-height: 0;
   background: var(--panel);
   display: grid;
-  grid-template-rows: 34px minmax(0, 1fr);
+  grid-template-rows: 39px minmax(0, 1fr);
+  border-top: 1px solid var(--line);
+}
+.observation-header {
+  min-width: 0;
+  display: flex;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+.observation-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding-right: 8px;
 }
 .observation-tabs {
   display: flex;
   gap: 3px;
   align-items: stretch;
-  border-bottom: 1px solid var(--line);
-  padding: 0 8px;
+  padding: 0 12px;
   overflow-x: auto;
 }
 .observation-tabs [role='tab'] {
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 0 8px;
+  padding: 0 10px;
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
@@ -1251,88 +1288,136 @@ h3 {
 }
 @media (max-width: 1120px) {
   .main-grid {
-    grid-template-columns: 174px minmax(0, 1fr) 205px;
+    grid-template-columns: 186px minmax(0, 1fr) 222px;
   }
   .metric {
-    padding-inline: 8px;
+    padding-inline: 10px;
   }
-  .library-tabs {
-    padding-inline: 8px;
+}
+
+@media (max-width: 960px) {
+  .command-deck {
+    grid-template-columns: minmax(0, 1fr);
   }
   .runbar {
-    padding-inline: 7px;
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .metrics-bar {
+    min-height: 56px;
   }
 }
-@media (max-width: 870px) {
-  .main-grid {
-    grid-template-columns: 135px minmax(0, 1fr) 167px;
-  }
-  .component-list button,
-  .example-list button {
-    font-size: 10px;
-    gap: 4px;
-  }
-  .metric > span,
-  .save-status,
-  .event-count {
-    display: none;
-  }
-  .metric div {
-    font-size: 9px;
-    gap: 3px;
-  }
-  .observation-tabs [role='tab'] {
-    padding: 0 4px;
-    font-size: 10px;
-  }
-}
-@media (max-width: 690px) {
+
+@media (max-width: 780px) {
   .app {
-    overflow: auto;
-    min-width: 360px;
     height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+    grid-template-rows: auto auto 1fr auto;
   }
-  .topbar {
-    position: sticky;
-    top: 0;
-    z-index: 10;
-    padding: 0 8px;
-    gap: 4px;
-  }
-  .topbar .brand strong,
-  .topbar .top-divider,
-  .top-actions button:nth-child(-n + 2),
-  .project-title svg {
-    display: none;
-  }
-  .project-title input {
-    width: 115px;
-    min-width: 0;
-    font-size: 11px;
-  }
-  .top-actions {
-    gap: 0;
-  }
-  .top-actions .icon-button {
-    width: 26px;
-    min-width: 26px;
-  }
-  .main-grid {
-    display: flex;
-    flex-wrap: wrap;
+  .main-grid,
+  .main-grid[data-telemetry-open='false'] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: clamp(330px, 64dvh, 560px) auto auto;
+    grid-template-areas: 'canvas canvas' 'telemetry telemetry' 'library inspector';
   }
   .library,
   .inspector {
-    width: 50%;
-    max-height: 340px;
+    max-height: 360px;
+    border-top: 1px solid var(--line);
   }
-  .center {
-    order: -1;
+  .library {
+    border-right: 0;
+  }
+  .observability {
+    height: 220px;
+  }
+  .main-grid[data-telemetry-open='false'] .observability {
+    height: 40px;
+  }
+  .topbar {
+    min-height: 54px;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+  .project-title {
+    min-width: 0;
+  }
+  .project-title input {
     width: 100%;
-    height: 66vh;
-    min-height: 510px;
+    min-width: 0;
   }
   .status-center {
     display: none !important;
+  }
+}
+
+@media (max-width: 520px) {
+  .topbar {
+    flex-wrap: wrap;
+  }
+  .project-title {
+    flex: 1;
+  }
+  .save-status {
+    font-size: 10px;
+  }
+  .top-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+  .runbar {
+    flex-wrap: wrap;
+    padding-inline: 10px;
+    gap: 4px;
+  }
+  .runbar-divider {
+    margin-inline: 2px;
+  }
+  .metrics-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .metric:nth-child(-n + 2) {
+    border-bottom: 1px solid var(--line);
+  }
+  .metric:nth-child(2) {
+    border-right: 0;
+  }
+  .event-count {
+    display: none;
+  }
+  .observability {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .observation-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0;
+    padding-inline: 4px;
+    overflow: visible;
+  }
+  .observation-tabs [role='tab'] {
+    min-height: 34px;
+    padding-inline: 5px;
+    font-size: 10px;
+  }
+  .observation-actions {
+    align-items: flex-start;
+    padding-top: 3px;
+  }
+  .main-grid[data-telemetry-open='false'] .observability {
+    height: auto;
+  }
+  .main-grid,
+  .main-grid[data-telemetry-open='false'] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: clamp(300px, 53dvh, 460px) auto auto auto;
+    grid-template-areas: 'canvas' 'telemetry' 'library' 'inspector';
+  }
+  .inspector {
+    border-left: 0;
+  }
+  .trace-layout {
+    min-width: 0;
   }
 }

@@ -1,12 +1,23 @@
 import { lazy, memo, Suspense, useState } from 'react'
-import { Activity, AlertTriangle, BarChart3, ListTree, Radio, Terminal, Timer, Zap } from 'lucide-react'
+import {
+  Activity,
+  AlertTriangle,
+  BarChart3,
+  ChevronDown,
+  ChevronUp,
+  ListTree,
+  Radio,
+  Terminal,
+  Timer,
+  Zap,
+} from 'lucide-react'
 import { findings } from '@scalelab/engine'
 import type { EngineView, Trace } from '@scalelab/engine'
 import type { Scenario } from '@scalelab/schema'
 import type { Sample } from './charts'
 import type { GraphHighlight } from './canvas'
 import { AnimatedNumber } from './animated-number'
-import { Button, integer, milliseconds, number, percent, seconds } from './ui'
+import { Button, IconButton, integer, milliseconds, number, percent, seconds } from './ui'
 
 const Charts = lazy(() => import('./charts'))
 
@@ -68,6 +79,8 @@ interface ObservationProps {
   seek: (time: number) => void
   highlight: (ids: string[], kind?: GraphHighlight['kind']) => void
   openIncident?: () => void
+  expanded: boolean
+  onExpandedChange: (expanded: boolean) => void
   samples: Sample[]
   light: boolean
 }
@@ -80,6 +93,8 @@ export const Observability = memo(function Observability({
   seek,
   highlight,
   openIncident,
+  expanded,
+  onExpandedChange,
   samples,
   light,
 }: ObservationProps) {
@@ -102,32 +117,51 @@ export const Observability = memo(function Observability({
   const visibleEntries = timelineEntries.slice(currentPage * pageSize, (currentPage + 1) * pageSize)
   return (
     <section className="observability" aria-label="Simulation observability">
-      <div className="observation-tabs" role="tablist" aria-label="Telemetry views">
-        {[
-          { label: 'Timeline', icon: Activity },
-          { label: 'Traces', icon: ListTree },
-          { label: 'Charts', icon: BarChart3 },
-          { label: 'Failures', icon: Zap },
-          { label: 'Bottlenecks', icon: AlertTriangle },
-          { label: 'Diagnostics', icon: Terminal },
-        ].map((item) => (
-          <button
-            key={item.label}
-            type="button"
-            role="tab"
-            aria-selected={tab === item.label}
-            onClick={() => {
-              setTab(item.label)
-              setPage(0)
-            }}
+      <div className="observation-header">
+        <div className="observation-tabs" role="tablist" aria-label="Telemetry views">
+          {[
+            { label: 'Timeline', icon: Activity },
+            { label: 'Traces', icon: ListTree },
+            { label: 'Charts', icon: BarChart3 },
+            { label: 'Failures', icon: Zap },
+            { label: 'Bottlenecks', icon: AlertTriangle },
+            { label: 'Diagnostics', icon: Terminal },
+          ].map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.label}
+              onClick={() => {
+                setTab(item.label)
+                setPage(0)
+                onExpandedChange(true)
+              }}
+            >
+              <item.icon size={14} />
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <div className="observation-actions">
+          <span className="event-count">{integer.format(view?.processed ?? 0)} events</span>
+          <IconButton
+            label={expanded ? 'Collapse telemetry' : 'Expand telemetry'}
+            aria-expanded={expanded}
+            aria-controls="workbench-telemetry"
+            onClick={() => onExpandedChange(!expanded)}
           >
-            <item.icon size={14} />
-            {item.label}
-          </button>
-        ))}
-        <span className="event-count">{integer.format(view?.processed ?? 0)} events</span>
+            {expanded ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
+          </IconButton>
+        </div>
       </div>
-      <div className="observation-body" role="tabpanel" aria-label={tab}>
+      <div
+        className="observation-body"
+        id="workbench-telemetry"
+        role="tabpanel"
+        aria-label={tab}
+        hidden={!expanded}
+      >
         {tab === 'Failures' && openIncident && (
           <div className="event-pages">
             <Button onClick={openIncident}>Incident report</Button>

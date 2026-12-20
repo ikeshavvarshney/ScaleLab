@@ -45,17 +45,24 @@ export default function Charts({ samples, light }: { samples: Sample[]; light: b
       animationEasingUpdate: 'cubicOut',
       color: ['#36d7c0', '#78a4ff', '#e9ae73'],
       tooltip: { trigger: 'axis', confine: true },
-      legend: { top: 1, textStyle: { color: label } },
-      grid: { top: 44, left: 55, right: 55, bottom: 32 },
-      xAxis: { type: 'value', name: 's', axisLabel: { color: label } },
+      legend: { top: 4, textStyle: { color: label, fontSize: 11 } },
+      grid: { top: 39, left: 47, right: 47, bottom: 27 },
+      xAxis: { type: 'value', name: 's', splitNumber: 5, axisLabel: { color: label, fontSize: 10 } },
       yAxis: [
         {
           type: 'value',
           name: 'req/s',
-          axisLabel: { color: label },
+          splitNumber: 3,
+          axisLabel: { color: label, fontSize: 10 },
           splitLine: { lineStyle: { color: grid } },
         },
-        { type: 'value', name: 'ms', axisLabel: { color: label }, splitLine: { show: false } },
+        {
+          type: 'value',
+          name: 'ms',
+          splitNumber: 3,
+          axisLabel: { color: label, fontSize: 10 },
+          splitLine: { show: false },
+        },
       ],
       series: [
         {

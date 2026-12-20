@@ -142,3 +142,22 @@ test('animates requests and progress with the system reduced-motion preference e
     .toBeGreaterThan(0)
   await expect(page.locator('.recorded-progress-fill')).toHaveCSS('transition-duration', '0.21s')
 })
+
+test('expands the canvas when telemetry is collapsed and fits narrow screens', async ({ page }) => {
+  await page.goto('/#workbench')
+  await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
+  const canvas = page.locator('.canvas')
+  const originalHeight = (await canvas.boundingBox())!.height
+  await page.getByRole('button', { name: 'Collapse telemetry' }).click()
+  await expect(page.getByRole('tabpanel', { name: 'Timeline' })).toBeHidden()
+  expect((await canvas.boundingBox())!.height).toBeGreaterThan(originalHeight + 60)
+  await page.getByRole('tab', { name: 'Charts' }).click()
+  await expect(page.getByRole('tabpanel', { name: 'Charts' })).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  const library = await page.getByRole('heading', { name: 'Workspace' }).boundingBox()
+  const telemetry = await page.getByRole('region', { name: 'Simulation observability' }).boundingBox()
+  expect(telemetry!.y).toBeGreaterThan((await canvas.boundingBox())!.y)
+  expect(library!.y).toBeGreaterThan(telemetry!.y)
+  await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeVisible()
+})
