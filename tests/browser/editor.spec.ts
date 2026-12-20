@@ -38,7 +38,7 @@ test('connects components, saves layout, and undoes and redoes graph edits', asy
   await page.keyboard.press('ArrowRight')
   const moved = (await exportedScenario(page)).nodes.find((node) => node.id === 'app')!
   expect(moved.x).toBeGreaterThan(original.x)
-  await page.keyboard.press('Control+z')
+  await page.keyboard.press('ControlOrMeta+z')
   expect((await exportedScenario(page)).nodes.find((node) => node.id === 'app')!.x).toBe(original.x)
 
   await page.getByRole('button', { name: 'Hide minimap' }).click()

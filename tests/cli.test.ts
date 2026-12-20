@@ -20,6 +20,23 @@ it('reports a successful example run as JSON', () => {
   expect(JSON.parse(response.stdout)).toMatchObject({ pass: true, result: { state: 'finished' } })
 }, 15_000)
 
+it('reads a UTF-8 BOM and a scenario filename containing spaces and Unicode', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'scalelab-cli-'))
+  const path = join(directory, 'Scénario de test.json')
+  try {
+    writeFileSync(path, `\uFEFF${JSON.stringify(example(1))}`, 'utf8')
+    const response = invoke('run', path)
+    expect(response.stderr).toBe('')
+    expect(response.status).toBe(0)
+    expect(JSON.parse(response.stdout)).toMatchObject({
+      pass: true,
+      result: { state: 'finished', metrics: { arrived: 480, succeeded: 477, p95Ms: 36 } },
+    })
+  } finally {
+    rmSync(path)
+  }
+}, 15_000)
+
 it('distinguishes failed invariants from invalid files in process exit codes', () => {
   const directory = mkdtempSync(join(tmpdir(), 'scalelab-cli-'))
   const path = join(directory, 'scenario.json')

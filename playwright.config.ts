@@ -1,14 +1,16 @@
 import { defineConfig } from '@playwright/test'
 
-const firefox = process.env.SCALELAB_BROWSER === 'firefox'
+const requestedBrowser = process.env.SCALELAB_BROWSER
+const browserName =
+  requestedBrowser === 'firefox' || requestedBrowser === 'webkit' ? requestedBrowser : 'chromium'
 
 export default defineConfig({
   testDir: './tests/browser',
   fullyParallel: true,
-  workers: firefox ? 1 : 2,
+  workers: browserName === 'chromium' ? 2 : 1,
   timeout: 45_000,
   use: {
-    browserName: firefox ? 'firefox' : 'chromium',
+    browserName,
     baseURL: 'http://127.0.0.1:4173',
     viewport: { width: 1366, height: 768 },
     trace: 'retain-on-failure',

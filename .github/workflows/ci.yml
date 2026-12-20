@@ -4,7 +4,13 @@ on:
   pull_request:
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    name: Verify on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2022, ubuntu-24.04, macos-15, macos-15-intel]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -13,7 +19,17 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Record Node runtime and architecture
+        run: node -p "process.version + ' ' + process.platform + '/' + process.arch"
       - run: pnpm exec playwright install-deps chromium
+        if: runner.os == 'Linux'
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+      - name: Test the static app in WebKit
+        if: runner.os == 'macOS'
+        env:
+          SCALELAB_BROWSER: webkit
+        run: |
+          pnpm exec playwright install webkit
+          pnpm exec playwright test

@@ -266,7 +266,7 @@ export function importScenario(json: string): Scenario {
   }
   let input: unknown
   try {
-    input = JSON.parse(json)
+    input = JSON.parse(json.startsWith('\uFEFF') ? json.slice(1) : json)
   } catch {
     throw new Error('Scenario is not valid JSON')
   }
