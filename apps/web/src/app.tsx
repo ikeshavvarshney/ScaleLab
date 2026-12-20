@@ -36,7 +36,7 @@ import { importScenario, limits, parseScenario } from '@scalelab/schema'
 import type { ArchitectureNode, Fault, Scenario } from '@scalelab/schema'
 import type { Checkpoint, EngineView, Failure, Trace } from '@scalelab/engine'
 import { addCatalogCache, component, example, exampleNames, link } from '../../../scenarios/catalog'
-import { Canvas, componentLibrary } from './canvas'
+import { Canvas, componentDragPrefix, componentDragType, componentLibrary } from './canvas'
 import { CompareDialog, FaultDialog, RegressionRules, failureOptions } from './dialogs'
 import { Inspector, NumberField } from './inspector'
 import { MetricsBar, Observability } from './observability'
@@ -586,7 +586,9 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
                       draggable
                       onClick={() => add(type)}
                       onDragStart={(event) => {
-                        event.dataTransfer.setData('application/scalelab-component', type)
+                        event.dataTransfer.setData(componentDragType, type)
+                        // WebKit on Windows exposes only standard MIME types on the drop target.
+                        event.dataTransfer.setData('text/plain', `${componentDragPrefix}${type}`)
                         event.dataTransfer.effectAllowed = 'copy'
                       }}
                     >

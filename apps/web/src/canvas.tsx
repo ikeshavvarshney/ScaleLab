@@ -43,6 +43,9 @@ export const componentLibrary = {
   worker: { label: 'Background worker', icon: Workflow, color: 'blue' },
 } satisfies Record<ArchitectureNode['type'], { label: string; icon: typeof Activity; color: string }>
 
+export const componentDragType = 'application/scalelab-component'
+export const componentDragPrefix = 'scalelab-component:'
+
 type CanvasNode = Node<{ spec: ArchitectureNode; metric?: ComponentMetrics; emphasized: boolean }, 'infra'>
 
 function ArchitectureCard({ data, selected }: NodeProps<CanvasNode>) {
@@ -268,7 +271,10 @@ export function Canvas(props: CanvasProps) {
       }}
       onDrop={(event) => {
         event.preventDefault()
-        const type = event.dataTransfer.getData('application/scalelab-component')
+        const text = event.dataTransfer.getData('text/plain')
+        const type =
+          event.dataTransfer.getData(componentDragType) ||
+          (text.startsWith(componentDragPrefix) ? text.slice(componentDragPrefix.length) : '')
         if (Object.hasOwn(componentLibrary, type)) {
           add(
             type as ArchitectureNode['type'],

@@ -14,10 +14,14 @@ test('connects components, saves layout, and undoes and redoes graph edits', asy
   await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
   await page.getByLabel('Find a component').fill('gateway')
   await expect(page.locator('.component-list button')).toHaveCount(1)
-  await page
-    .locator('.component-list')
-    .getByRole('button', { name: 'API gateway' })
-    .dragTo(page.locator('.react-flow__pane'), { targetPosition: { x: 320, y: 90 } })
+  const componentButton = page.locator('.component-list').getByRole('button', { name: 'API gateway' })
+  const pane = page.locator('.react-flow__pane')
+  await componentButton.hover()
+  await page.mouse.down()
+  // A second movement over the canvas lets WebKit dispatch dragover before the drop.
+  await pane.hover({ position: { x: 315, y: 90 } })
+  await pane.hover({ position: { x: 320, y: 90 } })
+  await page.mouse.up()
   await expect(page.getByText('Architecture needs attention')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeDisabled()
   await page.getByRole('button', { name: 'Undo', exact: true }).click()
