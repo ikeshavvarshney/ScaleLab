@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { example } from '../../scenarios/catalog'
 
 async function ready(page: Page) {
-  await page.goto('/')
+  await page.goto('/#workbench')
   await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
 }
 

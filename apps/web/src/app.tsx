@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { RefObject } from 'react'
 import { ReactFlowProvider } from '@xyflow/react'
 import {
   ArrowDownToLine,
@@ -30,7 +31,7 @@ import {
   X,
   Zap,
 } from 'lucide-react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { importScenario, limits, parseScenario } from '@scalelab/schema'
 import type { ArchitectureNode, Fault, Scenario } from '@scalelab/schema'
 import type { Checkpoint, EngineView, Failure, Trace } from '@scalelab/engine'
@@ -43,21 +44,15 @@ import type { Sample } from './charts'
 import type { WorkerCommand, WorkerUpdate } from './protocol'
 import { projects, useEditor } from './store'
 import type { SavedProject } from './store'
+import { readTheme } from './theme'
 import { Button, IconButton, Modal, downloadJson, seconds } from './ui'
 
 type Pane = 'components' | 'examples' | 'projects'
 type Dialog = 'faults' | 'json' | 'compare' | 'settings' | 'help' | 'minimize'
 const quiet: string[] = []
+const noTraffic = new Map<string, number>()
 const emptyMetrics: EngineView['components'] = []
 const JsonDialog = lazy(() => import('./json-dialog'))
-
-function preference() {
-  try {
-    return localStorage.getItem('scalelab-theme') === 'light' ? 'light' : 'dark'
-  } catch {
-    return 'dark'
-  }
-}
 
 function simulationSignature(scenario: Scenario) {
   return JSON.stringify({
@@ -70,9 +65,10 @@ function simulationSignature(scenario: Scenario) {
   })
 }
 
-export function App() {
+export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> }) {
   const { scenario, edit, undo, redo, past, future, open } = useEditor()
-  const [theme, setTheme] = useState<'dark' | 'light'>(preference)
+  const reducedMotion = useReducedMotion()
+  const [theme, setTheme] = useState<'dark' | 'light'>(readTheme)
   const [pane, setPane] = useState<Pane>('components')
   const [search, setSearch] = useState('')
   const [selected, select] = useState<string | undefined>('traffic')
@@ -85,7 +81,7 @@ export function App() {
   const [samples, setSamples] = useState<Sample[]>([])
   const [playing, setPlaying] = useState(false)
   const [stopped, setStopped] = useState(false)
-  const [activeLinks, setActiveLinks] = useState<string[]>(quiet)
+  const [activeLinks, setActiveLinks] = useState(noTraffic)
   const [speed, setSpeed] = useState(2)
   const [status, setStatus] = useState('Loading draft')
   const [ready, setReady] = useState(false)
@@ -126,16 +122,20 @@ export function App() {
       switch (data.type) {
         case 'view':
           {
-            const previous = new Map(previousView.current?.links.map((link) => [link.id, link.transferred]))
+            const last = previousView.current
             previousView.current = data.view
-            setActiveLinks(
-              data.view.links
-                .filter(
-                  (link) =>
-                    !link.partitioned && (link.active || link.transferred > (previous.get(link.id) ?? 0)),
-                )
-                .map((link) => link.id),
-            )
+            if (data.playing) {
+              const previous = new Map(last?.links.map((link) => [link.id, link.transferred]))
+              const current = new Map<string, number>()
+              for (const link of data.view.links) {
+                const transfers = link.transferred - (previous.get(link.id) ?? link.transferred)
+                const activity = Math.max(link.active, transfers)
+                if (!link.partitioned && activity > 0) current.set(link.id, activity)
+              }
+              setActiveLinks(current)
+            } else {
+              setActiveLinks(noTraffic)
+            }
           }
           checkpoint.current = data.checkpoint
           setView(data.view)
@@ -172,6 +172,12 @@ export function App() {
   }, [])
 
   useEffect(() => {
+    if (draftStorage.current !== null) {
+      storage.current = draftStorage.current
+      if (!storage.current) setStatus('Local storage unavailable')
+      setReady(true)
+      return
+    }
     let active = true
     projects
       .load()
@@ -189,12 +195,15 @@ export function App() {
         if (active) setStatus('Local storage unavailable')
       })
       .finally(() => {
-        if (active) setReady(true)
+        if (active) {
+          draftStorage.current = storage.current
+          setReady(true)
+        }
       })
     return () => {
       active = false
     }
-  }, [open])
+  }, [draftStorage, open])
 
   useEffect(() => {
     if (validation.data) {
@@ -258,25 +267,6 @@ export function App() {
     }
   }, [playing, send, stopped, validation, view?.state])
 
-  useEffect(() => {
-    const handler = (event: KeyboardEvent) => {
-      const target = event.target instanceof HTMLElement ? event.target : undefined
-      if (dialog || event.defaultPrevented || target?.closest('input,textarea,select,[contenteditable]'))
-        return
-      if (event.code === 'Space' && !target?.closest('button')) {
-        event.preventDefault()
-        run()
-      }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
-        event.preventDefault()
-        if (event.shiftKey) redo()
-        else undo()
-      }
-    }
-    window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-  }, [dialog, run, redo, undo])
-
   const node = scenario.nodes.find((item) => item.id === selected)
   const edge = scenario.edges.find((item) => item.id === selected)
   const metric = view?.components.find((item) => item.id === selected)
@@ -303,25 +293,42 @@ export function App() {
     setHighlighted(quiet)
     setFitKey((key) => key + 1)
   }
-  const remove = (ids: string[]) => {
-    const removed = new Set(ids)
-    edit((current) => {
-      const edges = current.edges.filter(
-        (edge) => !removed.has(edge.id) && !removed.has(edge.source) && !removed.has(edge.target),
-      )
-      const valid = new Set([
-        ...current.nodes.filter((item) => !removed.has(item.id)).map((item) => item.id),
-        ...edges.map((item) => item.id),
-      ])
-      return {
-        ...current,
-        nodes: current.nodes.filter((item) => !removed.has(item.id)),
-        edges,
-        faults: current.faults.filter((item) => valid.has(item.target)),
+  const remove = useCallback(
+    (id: string) => {
+      edit((current) => {
+        const nodes = current.nodes.filter((item) => item.id !== id)
+        const edges = current.edges.filter(
+          (edge) => edge.id !== id && edge.source !== id && edge.target !== id,
+        )
+        const valid = new Set([...nodes.map((item) => item.id), ...edges.map((item) => item.id)])
+        return { ...current, nodes, edges, faults: current.faults.filter((item) => valid.has(item.target)) }
+      })
+      select((current) => (current === id ? undefined : current))
+    },
+    [edit],
+  )
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      const target = event.target instanceof Element ? event.target : undefined
+      if (dialog || event.defaultPrevented || target?.closest('input,textarea,select,[contenteditable]'))
+        return
+      if (event.code === 'Space' && !target?.closest('button,a')) {
+        event.preventDefault()
+        run()
       }
-    })
-    if (selected && removed.has(selected)) select(undefined)
-  }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+        event.preventDefault()
+        if (event.shiftKey) redo()
+        else undo()
+      }
+      if (selected && !event.repeat && (event.key === 'Delete' || event.key === 'Backspace')) {
+        event.preventDefault()
+        remove(selected)
+      }
+    }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [dialog, redo, remove, run, selected, undo])
   const add = (type: ArchitectureNode['type'], position?: { x: number; y: number }) => {
     if (scenario.nodes.length >= limits.nodes) {
       setNotice('Component limit reached.')
@@ -446,12 +453,10 @@ export function App() {
   return (
     <main className="app" data-theme={theme}>
       <header className="topbar">
-        <div className="brand">
-          <span className="brand-mark">
-            <Layers3 size={21} />
-          </span>
+        <a className="brand" href="#" aria-label="ScaleLab home">
+          <img src="/favicon.svg" width="31" height="31" alt="" />
           <strong>ScaleLab</strong>
-        </div>
+        </a>
         <span className="top-divider" />
         <div className="project-title">
           <input
@@ -737,6 +742,12 @@ export function App() {
               <span>
                 {scenario.nodes.length} components · {scenario.edges.length} links
               </span>
+              {playing && activeLinks.size > 0 && (
+                <span className="canvas-traffic-label" title="Dots sample observed link activity">
+                  <span />
+                  Request flow
+                </span>
+              )}
             </div>
             <ReactFlowProvider>
               <Canvas
@@ -753,7 +764,6 @@ export function App() {
                 move={move}
                 add={add}
                 connect={connect}
-                remove={remove}
               />
             </ReactFlowProvider>
             {validation.error && (
@@ -815,7 +825,7 @@ export function App() {
           metric={validation.data ? metric : undefined}
           update={update}
           linkMetric={validation.data ? view?.links.find((link) => link.id === selected) : undefined}
-          remove={() => selected && remove([selected])}
+          remove={() => selected && remove(selected)}
           fault={() => openFault()}
           scale={() => openFault('scale')}
           cache={() => {
@@ -864,9 +874,9 @@ export function App() {
           <motion.div
             className="toast"
             role="status"
-            initial={{ opacity: 0, y: 8 }}
+            initial={reducedMotion ? false : { opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
+            exit={reducedMotion ? undefined : { opacity: 0 }}
           >
             <span>{notice}</span>
             <IconButton label="Dismiss notification" onClick={() => setNotice('')}>

@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import {
   Background,
   BackgroundVariant,
+  BaseEdge,
   Controls,
+  getSmoothStepPath,
   Handle,
   MiniMap,
   Position,
@@ -12,7 +14,7 @@ import {
   useNodesInitialized,
   useNodesState,
 } from '@xyflow/react'
-import type { Connection, Edge, EdgeChange, Node, NodeChange, NodeProps } from '@xyflow/react'
+import type { Connection, Edge, EdgeChange, EdgeProps, Node, NodeChange, NodeProps } from '@xyflow/react'
 import {
   Activity,
   ArrowRightLeft,
@@ -25,7 +27,8 @@ import {
   Zap,
 } from 'lucide-react'
 import type { ComponentMetrics, LinkMetrics } from '@scalelab/engine'
-import type { ArchitectureNode, Link, Scenario } from '@scalelab/schema'
+import type { ArchitectureNode, Scenario } from '@scalelab/schema'
+import { useReducedMotion } from 'motion/react'
 import { percent } from './ui'
 
 export const componentLibrary = {
@@ -88,6 +91,45 @@ function ArchitectureCard({ data, selected }: NodeProps<CanvasNode>) {
 
 const nodeTypes = { infra: ArchitectureCard }
 
+type CanvasLink = Edge<{ particles: number; duration: number }, 'traffic'>
+const particleBudget = 48
+
+function TrafficLink({
+  data,
+  id,
+  interactionWidth,
+  markerEnd,
+  sourcePosition,
+  sourceX,
+  sourceY,
+  targetPosition,
+  targetX,
+  targetY,
+}: EdgeProps<CanvasLink>) {
+  const [path] = getSmoothStepPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition })
+  return (
+    <>
+      <BaseEdge id={id} path={path} markerEnd={markerEnd} interactionWidth={interactionWidth} />
+      {data && data.particles > 0 && (
+        <g className="traffic-particles" aria-hidden="true">
+          {Array.from({ length: data.particles }, (_, index) => (
+            <circle key={index} r={2.7}>
+              <animateMotion
+                path={path}
+                dur={`${data.duration}ms`}
+                begin={`${-(index * data.duration) / data.particles}ms`}
+                repeatCount="indefinite"
+              />
+            </circle>
+          ))}
+        </g>
+      )}
+    </>
+  )
+}
+
+const edgeTypes = { traffic: TrafficLink }
+
 interface CanvasProps {
   scenario: Scenario
   metrics: ComponentMetrics[]
@@ -95,13 +137,12 @@ interface CanvasProps {
   playing: boolean
   highlighted: string[]
   links: LinkMetrics[]
-  traffic: string[]
+  traffic: ReadonlyMap<string, number>
   structuralKey: number
   select: Dispatch<SetStateAction<string | undefined>>
   move: (id: string, x: number, y: number) => void
   add: (type: ArchitectureNode['type'], position: { x: number; y: number }) => void
   connect: (source: string, target: string) => void
-  remove: (ids: string[]) => void
   theme: 'dark' | 'light'
 }
 
@@ -119,11 +160,11 @@ export function Canvas(props: CanvasProps) {
     move,
     add,
     connect,
-    remove,
     theme,
   } = props
   const flow = useReactFlow<CanvasNode, Edge>()
   const nodesInitialized = useNodesInitialized()
+  const reducedMotion = useReducedMotion()
   const fittedKey = useRef<number | undefined>(undefined)
   const [minimap, setMinimap] = useState(true)
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>([])
@@ -154,23 +195,37 @@ export function Canvas(props: CanvasProps) {
     return () => cancelAnimationFrame(frame)
   }, [flow, nodesInitialized, structuralKey])
 
-  const makeEdge = useCallback(
-    (edge: Link): Edge => ({
+  const edges = useMemo(() => {
+    const linkMetrics = new Map(links.map((link) => [link.id, link]))
+    const emphasis = new Set(highlighted)
+    const particles = new Map<string, number>()
+    if (playing && !reducedMotion && traffic.size) {
+      const busiest = [...traffic.entries()].sort(([, left], [, right]) => right - left)
+      const perLink = Math.max(1, Math.floor(particleBudget / busiest.length))
+      for (const [id, count] of busiest.slice(0, particleBudget)) {
+        particles.set(id, Math.min(perLink, count >= 4 ? 2 : 1))
+      }
+    }
+    return scenario.edges.map((edge): CanvasLink => ({
       id: edge.id,
       source: edge.source,
       target: edge.target,
+      type: 'traffic',
       selected: selected === edge.id,
-      animated: playing && traffic.includes(edge.id),
+      data: {
+        particles: particles.get(edge.id) ?? 0,
+        // The display speed is illustrative. Inspect a request trace for measured link timing.
+        duration: Math.min(1800, 740 + Math.round((linkMetrics.get(edge.id)?.latencyMs ?? 0) / 20) * 40),
+      },
       className: [
-        links.find((link) => link.id === edge.id)?.partitioned ? 'partition-link' : '',
-        highlighted.some((id) => id === edge.source || id === edge.target || id === edge.id)
+        linkMetrics.get(edge.id)?.partitioned ? 'partition-link' : '',
+        playing && traffic.has(edge.id) ? 'active-link' : '',
+        emphasis.has(edge.source) || emphasis.has(edge.target) || emphasis.has(edge.id)
           ? 'highlight-link'
           : '',
       ].join(' '),
-    }),
-    [highlighted, links, playing, selected, traffic],
-  )
-  const edges = useMemo(() => scenario.edges.map(makeEdge), [scenario.edges, makeEdge])
+    }))
+  }, [highlighted, links, playing, reducedMotion, scenario.edges, selected, traffic])
   const onConnect = (connection: Connection) => connect(connection.source, connection.target)
   const changeSelection = (id: string, selected: boolean) => {
     select((current) => (selected ? id : current === id ? undefined : current))
@@ -195,6 +250,7 @@ export function Canvas(props: CanvasProps) {
       nodes={nodes}
       edges={edges}
       nodeTypes={nodeTypes}
+      edgeTypes={edgeTypes}
       colorMode={theme}
       minZoom={0.2}
       maxZoom={2.4}
@@ -206,7 +262,6 @@ export function Canvas(props: CanvasProps) {
       onPaneClick={() => select(undefined)}
       panActivationKeyCode={null}
       multiSelectionKeyCode={null}
-      onDelete={({ nodes, edges }) => remove([...nodes, ...edges].map((item) => item.id))}
       onDragOver={(event) => {
         event.preventDefault()
         event.dataTransfer.dropEffect = 'copy'
@@ -221,8 +276,7 @@ export function Canvas(props: CanvasProps) {
           )
         }
       }}
-      defaultEdgeOptions={{ type: 'smoothstep' }}
-      deleteKeyCode={['Delete', 'Backspace']}
+      deleteKeyCode={null}
     >
       <Background gap={21} size={1} variant={BackgroundVariant.Dots} />
       <Controls position="bottom-left" showInteractive={false} />

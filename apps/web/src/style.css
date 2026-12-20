@@ -24,6 +24,8 @@
   --amber: #f1b87a;
   --cyan: #55dbc9;
   --grid: #29374b;
+  --scroll-thumb: #4b5a70;
+  --scroll-track: #121924;
   background: var(--background);
   color: var(--text);
   font-size: 13px;
@@ -48,11 +50,29 @@
   --amber: #8c5127;
   --cyan: #09736b;
   --grid: #c0cce0;
+  --scroll-thumb: #8294af;
+  --scroll-track: #e8edf6;
 }
 *,
 *::before,
 *::after {
   box-sizing: border-box;
+}
+* {
+  scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+  scrollbar-width: thin;
+}
+*::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+*::-webkit-scrollbar-track {
+  background: var(--scroll-track);
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border: 2px solid var(--scroll-track);
+  border-radius: 6px;
 }
 body {
   margin: 0;
@@ -71,6 +91,7 @@ button:disabled {
   opacity: 0.42;
 }
 button:focus-visible,
+a:focus-visible,
 input:focus-visible,
 select:focus-visible,
 summary:focus-visible {
@@ -151,15 +172,8 @@ svg {
   gap: 9px;
   font-size: 17px;
   letter-spacing: -0.04em;
-}
-.brand-mark {
-  display: grid;
-  place-items: center;
-  width: 31px;
-  height: 31px;
-  border-radius: 8px;
-  background: var(--accent-bg);
-  color: var(--accent);
+  color: var(--text);
+  text-decoration: none;
 }
 .top-divider {
   width: 1px;
@@ -215,6 +229,11 @@ svg {
   white-space: nowrap;
   font-weight: 580;
   font-size: 12px;
+  text-decoration: none;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
 }
 .button:not(:disabled):hover {
   background: var(--panel-raised);
@@ -499,6 +518,7 @@ h3 {
   padding: 8px 9px;
   height: 77px;
   box-shadow: 0 5px 14px #05090f2b;
+  transition: border-color 160ms ease;
 }
 .architecture-card.selected,
 .architecture-card.emphasized {
@@ -554,7 +574,14 @@ h3 {
   background: var(--accent);
   border-color: var(--accent);
 }
-.react-flow__edge.highlight-link .react-flow__edge-path {
+.react-flow__edge .react-flow__edge-path {
+  transition: stroke 160ms ease;
+}
+.react-flow__edge.active-link .react-flow__edge-path {
+  stroke: color-mix(in srgb, var(--accent) 62%, var(--muted));
+}
+.react-flow__edge.highlight-link .react-flow__edge-path,
+.react-flow__edge.selected .react-flow__edge-path {
   stroke: var(--accent);
   stroke-width: 2.6;
 }
@@ -562,8 +589,20 @@ h3 {
   stroke: var(--error);
   stroke-dasharray: 5 4;
 }
-.react-flow__edge.animated .react-flow__edge-path {
-  stroke: color-mix(in srgb, var(--accent) 52%, var(--muted));
+.traffic-particles {
+  fill: var(--accent);
+  pointer-events: none;
+}
+.canvas-traffic-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.canvas-traffic-label > span {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
 }
 .react-flow__controls {
   border: 1px solid var(--line);

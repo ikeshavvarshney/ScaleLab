@@ -9,7 +9,7 @@ test('production worker runs, replays, traces, and compares architectures', asyn
   page.on('request', (request) => {
     if (!request.url().startsWith('http://127.0.0.1:4173/')) failures.push(request.url())
   })
-  await page.goto('/')
+  await page.goto('/#workbench')
   await expect(page.getByLabel('Project name')).toHaveValue('E-commerce flash sale')
   await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
   await expect(page.getByText('Checkout API A', { exact: true })).toBeVisible()
@@ -55,7 +55,7 @@ test('production worker runs, replays, traces, and compares architectures', asyn
 })
 
 test('stops playback, edits faults, and reduces the recorded scenario', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/#workbench')
   await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
   await page.keyboard.press('Space')
   await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible()
@@ -80,7 +80,7 @@ test('stops playback, edits faults, and reduces the recorded scenario', async ({
 })
 
 test('edits persist, JSON is validated, and theme survives reload', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/#workbench')
   await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
   await page.getByLabel('Project name').fill('Browser regression')
   await page.getByLabel('Project name').press('Enter')
@@ -103,7 +103,7 @@ test('edits persist, JSON is validated, and theme survives reload', async ({ pag
 })
 
 test('loads and replays a scheduled crash before exporting the scenario', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/#workbench')
   await page.getByRole('button', { name: 'All examples' }).click()
   await page.getByRole('button', { name: 'Server crash and recovery' }).click()
   await page.getByLabel('Simulation speed').selectOption('8')

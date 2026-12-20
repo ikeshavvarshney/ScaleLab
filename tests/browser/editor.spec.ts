@@ -10,7 +10,7 @@ async function exportedScenario(page: Page): Promise<Scenario> {
 }
 
 test('connects components, saves layout, and undoes and redoes graph edits', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/#workbench')
   await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
   await page.getByLabel('Find a component').fill('gateway')
   await expect(page.locator('.component-list button')).toHaveCount(1)
@@ -66,7 +66,7 @@ test('connects components, saves layout, and undoes and redoes graph edits', asy
 })
 
 test('creates a link by dragging between handles and exports an editable round trip', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/#workbench')
   await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Client and server' }).click()
   await page.locator('.react-flow__edge').focus()
@@ -102,7 +102,7 @@ test('inserts a cache on the selected database path in a multi-database project'
   scenario.nodes.push({ ...component('database', 'warehouse', 690, 310), name: 'Warehouse DB' })
   const inbound = scenario.edges.find((edge) => edge.source === 'checkout-b' && edge.target === 'database')!
   inbound.target = 'warehouse'
-  await page.goto('/')
+  await page.goto('/#workbench')
   await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
   await page.getByLabel('Import scenario file').setInputFiles({
     name: 'two-databases.json',

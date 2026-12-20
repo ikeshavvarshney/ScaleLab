@@ -4,7 +4,7 @@ import { component, example, exampleNames, link } from '../../scenarios/catalog'
 import { runScenario, findings } from '@scalelab/engine'
 
 async function openExample(page: Page, name: string) {
-  await page.goto('/')
+  await page.goto('/#workbench')
   await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'All examples' }).click()
   await page.getByRole('button', { name, exact: true }).click()
@@ -68,7 +68,7 @@ test('uses the editor with IndexedDB blocked', async ({ page }) => {
       throw new DOMException('IndexedDB is blocked', 'SecurityError')
     }
   })
-  await page.goto('/')
+  await page.goto('/#workbench')
   await expect(page.getByText('Local storage unavailable', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Step one event' }).click()
   await expect(page.getByText('1 events', { exact: true })).toBeVisible()
