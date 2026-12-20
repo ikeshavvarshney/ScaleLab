@@ -25,6 +25,7 @@ Open the URL printed by Vite and choose **Open workbench**. A fresh workspace st
 2. In **Compare**, pin the current architecture. Add instances to both checkout servers, then run the comparison. Saturation shifts to the database.
 3. Select the database and insert the catalog cache. Run again to inspect the hit ratio and database load.
 4. Schedule an application outage, run it, then select its timestamp in **Failures**. Use **Traces** to inspect the route and outcome of one request.
+5. Open **Incident report** in **Failures** to compare the run with and without the schedule. Export the report or replay a recorded change.
 
 The examples library also includes client/server, load balancing, database saturation, caching, crash recovery, asynchronous jobs, and replication lag.
 

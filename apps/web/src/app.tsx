@@ -40,16 +40,17 @@ import { Canvas, componentDragPrefix, componentDragType, componentLibrary } from
 import type { GraphHighlight } from './canvas'
 import { CompareDialog, FaultDialog, RegressionRules, failureOptions } from './dialogs'
 import { Inspector, NumberField } from './inspector'
+import { IncidentDialog } from './incident-dialog'
 import { MetricsBar, Observability } from './observability'
 import type { Sample } from './charts'
-import type { WorkerCommand, WorkerUpdate } from './protocol'
+import type { IncidentReport, WorkerCommand, WorkerUpdate } from './protocol'
 import { projects, useEditor } from './store'
 import type { SavedProject } from './store'
 import { readTheme } from './theme'
 import { Button, IconButton, Modal, downloadJson, seconds } from './ui'
 
 type Pane = 'components' | 'examples' | 'projects'
-type Dialog = 'faults' | 'json' | 'compare' | 'settings' | 'help' | 'minimize'
+type Dialog = 'faults' | 'json' | 'compare' | 'settings' | 'help' | 'minimize' | 'incident'
 const noTraffic = new Map<string, number>()
 const emptyMetrics: EngineView['components'] = []
 const JsonDialog = lazy(() => import('./json-dialog'))
@@ -89,6 +90,7 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
   const [notice, setNotice] = useState('')
   const [baseline, setBaseline] = useState<Scenario>()
   const [comparison, setComparison] = useState<{ baseline: EngineView; variant: EngineView }>()
+  const [incidentReport, setIncidentReport] = useState<IncidentReport>()
   const [failure, setFailure] = useState<Failure>('offline')
   const [minimized, setMinimized] = useState<{
     scenario: Scenario
@@ -152,6 +154,7 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
           if (!data.trace) setNotice('Request is outside the retained trace window or does not exist.')
           break
         case 'comparison':
+        case 'incident-reported':
         case 'minimized':
           break
         case 'error':
@@ -221,6 +224,7 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
     setHighlighted(undefined)
     setBookmark(undefined)
     setComparison(undefined)
+    setIncidentReport(undefined)
   }, [validation, send])
 
   useEffect(() => {
@@ -394,9 +398,10 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
     setAnalysisError('')
     setDialog(undefined)
   }
-  const analyze = (command: Extract<WorkerCommand, { type: 'compare' | 'minimize' }>) => {
+  const analyze = (command: Extract<WorkerCommand, { type: 'compare' | 'minimize' | 'incident-report' }>) => {
     analysisWorker.current?.terminate()
     if (command.type === 'compare') setComparison(undefined)
+    if (command.type === 'incident-report') setIncidentReport(undefined)
     setBusy(true)
     setAnalysisError('')
     const instance = new Worker(new URL('./simulation.worker.ts', import.meta.url), { type: 'module' })
@@ -410,6 +415,10 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
       switch (data.type) {
         case 'comparison':
           setComparison(data)
+          done()
+          break
+        case 'incident-reported':
+          setIncidentReport(data.report)
           done()
           break
         case 'minimized':
@@ -839,6 +848,7 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
             getTrace={(id) => send({ type: 'trace', id })}
             seek={(time) => send({ type: 'seek', time })}
             highlight={highlight}
+            openIncident={validation.data && scenario.faults.length ? () => setDialog('incident') : undefined}
             samples={samples}
             light={theme === 'light'}
           />
@@ -966,6 +976,21 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
               return
             }
             analyze({ type: 'compare', baseline, candidate: validation.data })
+          }}
+        />
+      )}
+      {dialog === 'incident' && (
+        <IncidentDialog
+          scenario={scenario}
+          report={incidentReport}
+          busy={busy}
+          error={analysisError}
+          close={close}
+          run={() => validation.data && analyze({ type: 'incident-report', scenario: validation.data })}
+          replay={(time, target) => {
+            close()
+            highlight([target])
+            send({ type: 'seek', time })
           }}
         />
       )}

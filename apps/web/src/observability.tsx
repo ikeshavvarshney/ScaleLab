@@ -62,6 +62,7 @@ interface ObservationProps {
   getTrace: (id: string) => void
   seek: (time: number) => void
   highlight: (ids: string[], kind?: GraphHighlight['kind']) => void
+  openIncident?: () => void
   samples: Sample[]
   light: boolean
 }
@@ -73,6 +74,7 @@ export function Observability({
   getTrace,
   seek,
   highlight,
+  openIncident,
   samples,
   light,
 }: ObservationProps) {
@@ -121,6 +123,11 @@ export function Observability({
         <span className="event-count">{integer.format(view?.processed ?? 0)} events</span>
       </div>
       <div className="observation-body" role="tabpanel" aria-label={tab}>
+        {tab === 'Failures' && openIncident && (
+          <div className="event-pages">
+            <Button onClick={openIncident}>Incident report</Button>
+          </div>
+        )}
         {(tab === 'Timeline' || tab === 'Failures') &&
           (timelineEntries.length ? (
             <>

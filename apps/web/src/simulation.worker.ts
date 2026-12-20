@@ -1,4 +1,4 @@
-import { Simulation, compareScenarios, minimizeFaults } from '@scalelab/engine'
+import { Simulation, compareScenarios, minimizeFaults, runScenario } from '@scalelab/engine'
 import type { Scenario } from '@scalelab/schema'
 import type { WorkerCommand, WorkerUpdate } from './protocol'
 
@@ -115,6 +115,25 @@ self.onmessage = (message: MessageEvent<WorkerCommand>) => {
         publish()
         send({ type: 'comparison', ...compareScenarios(command.baseline, command.candidate) })
         break
+      case 'incident-report': {
+        const without = runScenario({ ...command.scenario, faults: [] })
+        const incident = new Simulation(command.scenario)
+        incident.advance()
+        const withSchedule = incident.snapshot()
+        send({
+          type: 'incident-reported',
+          report: {
+            withoutSchedule: { time: without.time, state: without.state, metrics: without.metrics },
+            withSchedule: {
+              time: withSchedule.time,
+              state: withSchedule.state,
+              metrics: withSchedule.metrics,
+            },
+            changes: withSchedule.failureTimeline.filter((event) => event.stage === 'fault'),
+          },
+        })
+        break
+      }
       case 'minimize':
         pause()
         publish()

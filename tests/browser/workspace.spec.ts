@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
 
 test('production worker runs, replays, traces, and compares architectures', async ({ page }) => {
   const failures: string[] = []
@@ -113,7 +114,7 @@ test('edits persist, JSON is validated, and theme survives reload', async ({ pag
   await expect(page.getByRole('dialog')).toHaveCount(0)
 })
 
-test('loads and replays a scheduled crash before exporting the scenario', async ({ page }) => {
+test('measures, exports, and replays a scheduled crash', async ({ page }) => {
   await page.goto('/#workbench')
   await page.getByRole('button', { name: 'All examples' }).click()
   await page.getByRole('button', { name: 'Server crash and recovery' }).click()
@@ -125,6 +126,42 @@ test('loads and replays a scheduled crash before exporting the scenario', async 
   await page.getByRole('button', { name: 'Close dialog' }).click()
   const seek = page.getByRole('slider', { name: 'Seek virtual time' })
   await page.getByRole('tab', { name: 'Failures' }).click()
+  await page.getByRole('button', { name: 'Incident report' }).click()
+  const report = page.getByRole('dialog', { name: 'Incident report' })
+  await report.getByRole('button', { name: 'Generate report' }).click()
+  const impact = report.getByRole('table', { name: 'Effect of scheduled changes' })
+  await expect(
+    impact
+      .getByRole('row')
+      .filter({ has: page.getByRole('rowheader', { name: 'Failed requests' }) })
+      .getByRole('cell'),
+  ).toHaveText(['417', '727', '+310'])
+  const failureCounts = report.getByRole('table', { name: 'Request failure breakdown' })
+  await expect(
+    failureCounts
+      .getByRole('row')
+      .filter({ has: page.getByRole('rowheader', { name: 'offline' }) })
+      .getByRole('cell'),
+  ).toHaveText(['0', '43'])
+  const reportDownload = page.waitForEvent('download')
+  await report.getByRole('button', { name: 'Export report' }).click()
+  const exported = await reportDownload
+  expect(exported.suggestedFilename()).toBe('incident-report.json')
+  expect(JSON.parse(await readFile(await exported.path(), 'utf8'))).toMatchObject({
+    version: 1,
+    scenario: { name: 'Server crash and recovery' },
+    withoutSchedule: { state: 'finished', metrics: { failed: 417 } },
+    withSchedule: { state: 'finished', metrics: { failed: 727 } },
+    changes: [
+      { time: 5400, detail: 'down' },
+      { time: 8800, detail: 'up' },
+    ],
+  })
+  await report.getByRole('button', { name: 'Replay down at 5.40s' }).click()
+  await expect(seek).toHaveValue('5400')
+  await expect(
+    page.locator('.react-flow__node[data-id="checkout-a"] .architecture-card.emphasized .status-dot.failed'),
+  ).toBeVisible()
   const downCell = page.getByRole('cell', { name: 'down', exact: true })
   const outage = page.getByRole('row').filter({ has: downCell })
   await outage.getByRole('button', { name: '5.40s', exact: true }).click()
@@ -136,4 +173,14 @@ test('loads and replays a scheduled crash before exporting the scenario', async 
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Export scenario' }).click()
   expect((await download).suggestedFilename()).toBe('server-crash-and-recovery.json')
+
+  await page.getByRole('button', { name: 'Simulation settings' }).click()
+  const budget = page.getByLabel('Event budget', { exact: true })
+  await budget.fill('2')
+  await budget.press('Enter')
+  await page.getByRole('button', { name: 'Close dialog' }).click()
+  await page.getByRole('button', { name: 'Incident report' }).click()
+  await report.getByRole('button', { name: 'Generate report' }).click()
+  await expect(report.getByText(/A run reached a resource limit/)).toBeVisible()
+  await expect(report.getByText('No recorded changes in this run.')).toBeVisible()
 })
