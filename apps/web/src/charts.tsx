@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react'
-import { useReducedMotion } from 'motion/react'
 import { init, use } from 'echarts/core'
 import { LineChart } from 'echarts/charts'
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
@@ -15,7 +14,6 @@ export interface Sample {
 
 export default function Charts({ samples, light }: { samples: Sample[]; light: boolean }) {
   const host = useRef<HTMLDivElement>(null)
-  const reducedMotion = useReducedMotion()
   const chart = useRef<ReturnType<typeof init> | undefined>(undefined)
   useEffect(() => {
     if (!host.current) return
@@ -41,7 +39,7 @@ export default function Charts({ samples, light }: { samples: Sample[]; light: b
     const label = light ? '#56617a' : '#a1adc1'
     const grid = light ? '#dce2ed' : '#2a3444'
     chart.current?.setOption({
-      animation: !reducedMotion,
+      animation: true,
       animationDuration: 0,
       animationDurationUpdate: 180,
       animationEasingUpdate: 'cubicOut',
@@ -81,7 +79,7 @@ export default function Charts({ samples, light }: { samples: Sample[]; light: b
         },
       ],
     })
-  }, [samples, light, reducedMotion])
+  }, [samples, light])
   return (
     <div
       ref={host}

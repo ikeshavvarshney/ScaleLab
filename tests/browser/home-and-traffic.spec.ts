@@ -127,12 +127,18 @@ test('eases recorded progress and loops only the canvas after one pass', async (
   await expect(pauseLoop).toHaveCount(0)
 })
 
-test('shows link activity without moving particles in reduced-motion mode', async ({ page }) => {
+test('animates requests and progress with the system reduced-motion preference enabled', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/#workbench')
   await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Run', exact: true }).click()
   await expect(page.locator('.react-flow__edge.active-link').first()).toBeAttached()
-  await expect(page.locator('.traffic-particles')).toHaveCount(0)
-  await expect(page.locator('.recorded-progress-fill')).toHaveCSS('transition-duration', '0s')
+  const arrow = page.locator('.traffic-particle').first()
+  await expect(arrow).toBeAttached()
+  await expect
+    .poll(() =>
+      arrow.locator('animateMotion').evaluate((motion: SVGAnimationElement) => motion.getCurrentTime()),
+    )
+    .toBeGreaterThan(0)
+  await expect(page.locator('.recorded-progress-fill')).toHaveCSS('transition-duration', '0.21s')
 })

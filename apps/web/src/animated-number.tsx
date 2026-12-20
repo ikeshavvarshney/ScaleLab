@@ -1,5 +1,4 @@
 import { useLayoutEffect, useRef } from 'react'
-import { useReducedMotion } from 'motion/react'
 
 const transitions = new Set<(time: number) => boolean>()
 let frame: number | undefined
@@ -14,7 +13,6 @@ function tick(time: number) {
 export function AnimatedNumber({ value, format }: { value?: number; format: (value: number) => string }) {
   const output = useRef<HTMLSpanElement>(null)
   const shown = useRef(value)
-  const reducedMotion = useReducedMotion()
 
   useLayoutEffect(() => {
     const element = output.current!
@@ -24,7 +22,7 @@ export function AnimatedNumber({ value, format }: { value?: number; format: (val
       shown.current = next
     }
 
-    if (reducedMotion || value === undefined || shown.current === undefined || shown.current === value) {
+    if (value === undefined || shown.current === undefined || shown.current === value) {
       render(value)
       return
     }
@@ -47,7 +45,7 @@ export function AnimatedNumber({ value, format }: { value?: number; format: (val
         frame = undefined
       }
     }
-  }, [value, format, reducedMotion])
+  }, [value, format])
 
   return <span ref={output} />
 }

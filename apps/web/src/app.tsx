@@ -31,7 +31,7 @@ import {
   X,
   Zap,
 } from 'lucide-react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { AnimatePresence, motion } from 'motion/react'
 import { importScenario, limits, parseScenario } from '@scalelab/schema'
 import type { ArchitectureNode, Fault, Scenario } from '@scalelab/schema'
 import type { Checkpoint, EngineView, Failure, Trace } from '@scalelab/engine'
@@ -79,7 +79,6 @@ function simulationSignature(scenario: Scenario) {
 
 export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> }) {
   const { scenario, edit, undo, redo, past, future, open } = useEditor()
-  const reducedMotion = useReducedMotion()
   const [theme, setTheme] = useState<'dark' | 'light'>(readTheme)
   const [pane, setPane] = useState<Pane>('components')
   const [search, setSearch] = useState('')
@@ -960,9 +959,9 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
           <motion.div
             className="toast"
             role="status"
-            initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+            initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={reducedMotion ? undefined : { opacity: 0 }}
+            exit={{ opacity: 0 }}
           >
             <span>{notice}</span>
             <IconButton label="Dismiss notification" onClick={() => setNotice('')}>

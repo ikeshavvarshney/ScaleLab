@@ -29,7 +29,6 @@ import {
 } from 'lucide-react'
 import type { ComponentMetrics, LinkMetrics } from '@scalelab/engine'
 import type { ArchitectureNode, Scenario } from '@scalelab/schema'
-import { useReducedMotion } from 'motion/react'
 import { percent } from './ui'
 import { AnimatedNumber } from './animated-number'
 
@@ -176,7 +175,6 @@ export function Canvas(props: CanvasProps) {
   } = props
   const flow = useReactFlow<CanvasNode, Edge>()
   const nodesInitialized = useNodesInitialized()
-  const reducedMotion = useReducedMotion()
   const fittedKey = useRef<number | undefined>(undefined)
   const [minimap, setMinimap] = useState(true)
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>([])
@@ -210,7 +208,7 @@ export function Canvas(props: CanvasProps) {
   const edges = useMemo(() => {
     const linkMetrics = new Map(links.map((link) => [link.id, link]))
     const particles = new Map<string, number>()
-    if (playing && !reducedMotion && traffic.size) {
+    if (playing && traffic.size) {
       const busiest = [...traffic.entries()].sort(([, left], [, right]) => right - left)
       const perLink = Math.max(1, Math.floor(particleBudget / busiest.length))
       for (const [id, count] of busiest.slice(0, particleBudget)) {
@@ -242,7 +240,7 @@ export function Canvas(props: CanvasProps) {
           : '',
       ].join(' '),
     }))
-  }, [highlighted, links, playing, reducedMotion, scenario.edges, selected, traffic])
+  }, [highlighted, links, playing, scenario.edges, selected, traffic])
   const onConnect = (connection: Connection) => connect(connection.source, connection.target)
   const changeSelection = (id: string, selected: boolean) => {
     select((current) => (selected ? id : current === id ? undefined : current))
