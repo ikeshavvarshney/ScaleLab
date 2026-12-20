@@ -27,7 +27,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - name: Test the static app in WebKit
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && !cancelled()
         env:
           SCALELAB_BROWSER: webkit
         run: |

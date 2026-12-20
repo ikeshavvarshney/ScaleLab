@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import {
   Background,
@@ -9,6 +9,7 @@ import {
   Position,
   ReactFlow,
   useReactFlow,
+  useNodesInitialized,
   useNodesState,
 } from '@xyflow/react'
 import type { Connection, Edge, EdgeChange, Node, NodeChange, NodeProps } from '@xyflow/react'
@@ -122,6 +123,8 @@ export function Canvas(props: CanvasProps) {
     theme,
   } = props
   const flow = useReactFlow<CanvasNode, Edge>()
+  const nodesInitialized = useNodesInitialized()
+  const fittedKey = useRef<number | undefined>(undefined)
   const [minimap, setMinimap] = useState(true)
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>([])
   useEffect(() => {
@@ -143,9 +146,13 @@ export function Canvas(props: CanvasProps) {
     })
   }, [scenario.nodes, metrics, selected, highlighted, setNodes])
   useEffect(() => {
-    const timeout = setTimeout(() => void flow.fitView({ padding: 0.14, maxZoom: 1.17, duration: 220 }), 80)
-    return () => clearTimeout(timeout)
-  }, [flow, structuralKey])
+    if (!nodesInitialized || fittedKey.current === structuralKey) return
+    const frame = requestAnimationFrame(() => {
+      fittedKey.current = structuralKey
+      void flow.fitView({ padding: 0.14, maxZoom: 1.17 })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [flow, nodesInitialized, structuralKey])
 
   const makeEdge = useCallback(
     (edge: Link): Edge => ({
@@ -216,7 +223,6 @@ export function Canvas(props: CanvasProps) {
       }}
       defaultEdgeOptions={{ type: 'smoothstep' }}
       deleteKeyCode={['Delete', 'Backspace']}
-      fitView
     >
       <Background gap={21} size={1} variant={BackgroundVariant.Dots} />
       <Controls position="bottom-left" showInteractive={false} />
