@@ -19,10 +19,18 @@ export default function Charts({ samples, light }: { samples: Sample[]; light: b
     if (!host.current) return
     const instance = init(host.current, undefined, { renderer: 'canvas' })
     chart.current = instance
-    const observer = new ResizeObserver(() => instance.resize())
+    let frame: number | undefined
+    const observer = new ResizeObserver(() => {
+      if (frame !== undefined) return
+      frame = requestAnimationFrame(() => {
+        frame = undefined
+        instance.resize()
+      })
+    })
     observer.observe(host.current)
     return () => {
       observer.disconnect()
+      if (frame !== undefined) cancelAnimationFrame(frame)
       instance.dispose()
       chart.current = undefined
     }

@@ -63,13 +63,11 @@ for (const [index, name] of exampleNames.entries()) {
 }
 
 test('uses the editor with IndexedDB blocked', async ({ page }) => {
-  await page.addInitScript(() =>
-    Object.defineProperty(window, 'indexedDB', {
-      get() {
-        return undefined
-      },
-    }),
-  )
+  await page.addInitScript(() => {
+    IDBFactory.prototype.open = () => {
+      throw new DOMException('IndexedDB is blocked', 'SecurityError')
+    }
+  })
   await page.goto('/')
   await expect(page.getByText('Local storage unavailable', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Step one event' }).click()

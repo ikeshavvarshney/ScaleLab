@@ -127,15 +127,19 @@ export function Canvas(props: CanvasProps) {
   useEffect(() => {
     const byId = new Map(metrics.map((metric) => [metric.id, metric]))
     setNodes((previous) => {
-      const positions = new Map(previous.filter((node) => node.dragging).map((node) => [node.id, node]))
-      return scenario.nodes.map((spec) => ({
-        id: spec.id,
-        type: 'infra',
-        position: positions.get(spec.id)?.position ?? { x: spec.x, y: spec.y },
-        dragging: positions.has(spec.id),
-        selected: spec.id === selected,
-        data: { spec, metric: byId.get(spec.id), emphasized: highlighted.includes(spec.id) },
-      }))
+      const previousById = new Map(previous.map((node) => [node.id, node]))
+      return scenario.nodes.map((spec) => {
+        const existing = previousById.get(spec.id)
+        return {
+          id: spec.id,
+          type: 'infra',
+          measured: existing?.measured,
+          position: existing?.dragging ? existing.position : { x: spec.x, y: spec.y },
+          dragging: existing?.dragging ?? false,
+          selected: spec.id === selected,
+          data: { spec, metric: byId.get(spec.id), emphasized: highlighted.includes(spec.id) },
+        }
+      })
     })
   }, [scenario.nodes, metrics, selected, highlighted, setNodes])
   useEffect(() => {
