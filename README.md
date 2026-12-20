@@ -27,7 +27,13 @@ Open the URL printed by Vite and choose **Open workbench**. A fresh workspace st
 4. Schedule an application outage, run it, then select its timestamp in **Failures**. Use **Traces** to inspect the route and outcome of one request.
 5. Open **Incident report** in **Failures** to compare the run with and without the schedule. Export the report or replay a recorded change.
 
-The examples library also includes client/server, load balancing, database saturation, caching, crash recovery, asynchronous jobs, and replication lag.
+The examples library includes focused scenarios for client/server latency, crash recovery, asynchronous jobs, and replication lag. Three larger examples exercise multiple layers and scheduled changes in one run.
+
+| Example                   | Components / links | What to investigate                                                             |
+| ------------------------- | -----------------: | ------------------------------------------------------------------------------- |
+| Multi-region API failover |            17 / 20 | Health-aware routing, two regional caches, partition recovery, and stale reads  |
+| Media processing pipeline |            20 / 19 | Overlapping worker outages, bounded queues, and retries during an import        |
+| Marketplace peak traffic  |            23 / 22 | Checkout autoscaling, independent databases, cache latency, and background jobs |
 
 [Watch the recorded flash sale walkthrough](docs/demo.webm).
 

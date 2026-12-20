@@ -1,74 +1,10 @@
-import type { ArchitectureNode, Link, Scenario } from '../packages/schema/src/index'
+import type { ArchitectureNode, Scenario } from '../packages/schema/src/index'
 import { limits } from '../packages/schema/src/index'
 
-export function component<T extends ArchitectureNode['type']>(
-  type: T,
-  id: string,
-  x?: number,
-  y?: number,
-): Extract<ArchitectureNode, { type: T }>
-export function component(type: ArchitectureNode['type'], id: string, x = 0, y = 0): ArchitectureNode {
-  const base = { id, x, y }
-  switch (type) {
-    case 'traffic':
-      return {
-        ...base,
-        type,
-        name: 'Traffic generator',
-        rate: 80,
-        pattern: 'constant',
-        readRatio: 0.92,
-        timeoutMs: 900,
-        keySpace: 24,
-      }
-    case 'balancer':
-      return { ...base, type, name: 'Load balancer', strategy: 'round-robin', healthAware: true }
-    case 'gateway':
-      return { ...base, type, name: 'API gateway', rate: 150, burst: 30 }
-    case 'app':
-      return {
-        ...base,
-        type,
-        name: 'Application server',
-        capacity: 6,
-        queue: 40,
-        serviceMs: 32,
-        instances: 1,
-      }
-    case 'database':
-      return {
-        ...base,
-        type,
-        name: 'Postgres primary',
-        capacity: 8,
-        queue: 55,
-        readMs: 32,
-        writeMs: 70,
-        maxRps: 0,
-      }
-    case 'replica':
-      return {
-        ...base,
-        type,
-        name: 'Read replica',
-        capacity: 8,
-        queue: 40,
-        readMs: 10,
-        lagMs: 180,
-        primary: 'database',
-      }
-    case 'cache':
-      return { ...base, type, name: 'Catalog cache', entries: 48, ttlMs: 3600, lookupMs: 3 }
-    case 'queue':
-      return { ...base, type, name: 'Job queue', backlog: 50, retries: 3, retryMs: 150 }
-    case 'worker':
-      return { ...base, type, name: 'Background worker', capacity: 8, serviceMs: 55 }
-  }
-}
+import { component, link } from './components'
+import { advancedExamples } from './advanced'
 
-export function link(source: string, target: string, id = `link-${source}-${target}`): Link {
-  return { id, source, target, latencyMs: 3, jitterMs: 1, loss: 0 }
-}
+export { component, link } from './components'
 
 const naming = (node: ArchitectureNode, name: string) => ({ ...node, name })
 const flash: Scenario = {
@@ -161,36 +97,7 @@ export function addCatalogCache(scenario: Scenario, databaseId?: string): Scenar
 const scenarios: Scenario[] = [
   flash,
   basic,
-  {
-    ...flash,
-    name: 'Load-balanced web application',
-    description:
-      'Two interchangeable web servers share incoming requests. Compare the three routing policies.',
-    experiments: ['Try least connections after slowing down one server.'],
-    nodes: flash.nodes
-      .filter((node) => node.type !== 'database')
-      .map((node) => (node.type === 'traffic' ? { ...node, pattern: 'constant' } : node)),
-    edges: flash.edges.filter((edge) => edge.target !== 'database'),
-  },
-  {
-    ...flash,
-    name: 'Database bottleneck',
-    description: 'Extra checkout capacity shifts saturation to the shared database.',
-    experiments: ['Increase database connections, then compare both runs.'],
-    nodes: flash.nodes.map((node) =>
-      node.type === 'app'
-        ? { ...node, instances: 3 }
-        : node.type === 'database'
-          ? { ...node, capacity: 3 }
-          : node,
-    ),
-  },
-  {
-    ...addCatalogCache(flash),
-    name: 'Cache optimization',
-    description: 'Repeated product reads fill a shared cache. Writes invalidate cached keys.',
-    experiments: ['Reduce TTL or cache capacity and compare the hit ratio and database utilization.'],
-  },
+  ...advancedExamples,
   {
     ...flash,
     name: 'Server crash and recovery',
