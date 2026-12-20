@@ -76,10 +76,22 @@ export function Observability({
   light,
 }: ObservationProps) {
   const [tab, setTab] = useState('Timeline')
+  const [page, setPage] = useState(0)
   const [query, setQuery] = useState('')
   const events = view?.timeline.slice().reverse() ?? []
-  const reports = view ? findings(view) : []
-  const timelineEntries = tab === 'Failures' ? (view?.failureTimeline.slice().reverse() ?? []) : events
+  const reports = view && tab === 'Bottlenecks' ? findings(view) : []
+  const failures = tab === 'Failures' ? (view?.failureTimeline.slice().reverse() ?? []) : []
+  const timelineEntries =
+    tab === 'Failures'
+      ? [
+          ...failures.filter((event) => event.stage === 'fault'),
+          ...failures.filter((event) => event.stage === 'failed'),
+        ]
+      : events
+  const pageSize = 50
+  const pageCount = Math.ceil(timelineEntries.length / pageSize)
+  const currentPage = Math.min(page, Math.max(0, pageCount - 1))
+  const visibleEntries = timelineEntries.slice(currentPage * pageSize, (currentPage + 1) * pageSize)
   return (
     <section className="observability" aria-label="Simulation observability">
       <div className="observation-tabs" role="tablist" aria-label="Telemetry views">
@@ -96,7 +108,10 @@ export function Observability({
             type="button"
             role="tab"
             aria-selected={tab === item.label}
-            onClick={() => setTab(item.label)}
+            onClick={() => {
+              setTab(item.label)
+              setPage(0)
+            }}
           >
             <item.icon size={14} />
             {item.label}
@@ -108,6 +123,19 @@ export function Observability({
         {(tab === 'Timeline' || tab === 'Failures') &&
           (timelineEntries.length ? (
             <>
+              {pageCount > 1 && (
+                <nav className="event-pages" aria-label="Event pages">
+                  <Button disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>
+                    Newer
+                  </Button>
+                  <span>
+                    {currentPage + 1} / {pageCount}
+                  </span>
+                  <Button disabled={currentPage + 1 === pageCount} onClick={() => setPage(currentPage + 1)}>
+                    Older
+                  </Button>
+                </nav>
+              )}
               <table className="telemetry-table">
                 <thead>
                   <tr>
@@ -119,7 +147,7 @@ export function Observability({
                   </tr>
                 </thead>
                 <tbody>
-                  {timelineEntries.map((event, index) => (
+                  {visibleEntries.map((event, index) => (
                     <tr key={index}>
                       <td>
                         <button className="text-button mono" onClick={() => seek(event.time)}>

@@ -8,7 +8,7 @@ let timer: ReturnType<typeof setInterval> | undefined
 let generation = 0
 let speed = 1
 let stopped = false
-const frame = 125
+const frame = 250
 const send = (update: WorkerUpdate) => self.postMessage(update)
 
 function publish() {

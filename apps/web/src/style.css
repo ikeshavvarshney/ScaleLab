@@ -826,6 +826,14 @@ h3 {
   font-size: 11px;
   text-align: left;
 }
+.event-pages {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  font-size: 11px;
+}
 .telemetry-table td,
 .telemetry-table th {
   padding: 6px 9px;
