@@ -27,6 +27,8 @@ const reference = [
   { arrived: 2100, succeeded: 1367, failed: 727, pending: 6, p95Ms: 500 },
   { arrived: 480, succeeded: 477, failed: 0, pending: 3, p95Ms: 40, jobsCompleted: 465 },
   { arrived: 360, succeeded: 358, failed: 0, pending: 2, p95Ms: 77, staleReads: 46 },
+  { arrived: 12, succeeded: 10, failed: 2, pending: 0, p95Ms: 10 },
+  { arrived: 12, succeeded: 10, failed: 2, pending: 0, p95Ms: 10 },
 ]
 
 it.each(exampleNames.map((name, index) => ({ name, index })))(

@@ -1,8 +1,9 @@
 import { limits, parseScenario } from '@scalelab/schema'
 import type { Fault, Scenario } from '@scalelab/schema'
 import { randomUnit, Scheduler } from './scheduler'
-import { Ring } from './ring'
+import { EventHistory } from './event-history'
 import { LatencyHistogram } from './latency'
+import { sampleRequest, selectLink, Transfers } from './network'
 import { ServiceStations } from './service-stations'
 import type { Request } from './service-stations'
 import { linkState, nodeState } from './topology-state'
@@ -12,16 +13,7 @@ import type { TraceMatch } from './trace-history'
 import { Replication, type ReplicationEvent } from './replication'
 import { CacheModel } from './cache-model'
 import { BackgroundJobs, type JobEvent } from './background-jobs'
-import type {
-  Checkpoint,
-  ComponentMetrics,
-  EngineView,
-  Failure,
-  Metrics,
-  Stage,
-  TimelineEvent,
-  Trace,
-} from './model'
+import type { Checkpoint, ComponentMetrics, EngineView, Failure, Metrics, Stage, Trace } from './model'
 
 type Event =
   | { type: 'fault'; fault: Fault }
@@ -68,11 +60,9 @@ export class Simulation {
   private readonly replication = new Replication(this.nodes, (time, event) => this.schedule(time, event))
   private readonly scheduler = new Scheduler<Event>()
   private readonly pending = new Map<string, Request>()
-  private readonly transit = new Map<string, LinkState>()
+  private readonly transfers = new Transfers()
   private readonly traces: TraceHistory
-  private readonly history = new Ring<TimelineEvent>(limits.history)
-  private readonly failureHistory = new Ring<TimelineEvent>(300)
-  private readonly faultHistory = new Ring<TimelineEvent>(limits.faults + 100)
+  private readonly history = new EventHistory()
   private readonly latencies: LatencyHistogram
   private readonly failures = failureCounts()
   private arrived = 0
@@ -95,12 +85,10 @@ export class Simulation {
     nodes: this.nodes,
     edges: this.edges,
     downstream: this.downstream,
-    transit: this.transit,
+    transfers: this.transfers,
     time: () => this.clock,
     seed: () => this.scenario.seed,
     account: (node) => this.service.account(node),
-    transferTiming: (link, bytes, jitter) => this.transferTiming(link, bytes, jitter),
-    leaveLink: (id) => this.leaveLink(id),
     record: (stage, component, entity, detail) => this.record(stage, component, entity, detail),
     schedule: (time, event) => this.schedule(time, event),
     retain: (trace) => this.traces.add(trace),
@@ -255,12 +243,8 @@ export class Simulation {
       metrics,
       components,
       links,
-      timeline: includeTimeline ? this.history.last(300) : [],
-      failureTimeline: includeTimeline
-        ? [...this.faultHistory.last(limits.faults + 100), ...this.failureHistory.last(300)].sort(
-            (a, b) => a.time - b.time,
-          )
-        : [],
+      timeline: includeTimeline ? this.history.timeline() : [],
+      failureTimeline: includeTimeline ? this.history.failureTimeline() : [],
       traces: includeTimeline
         ? this.traces.summaries(this.pending.values(), this.backgroundJobs.pending())
         : [],
@@ -284,13 +268,9 @@ export class Simulation {
         const request = this.pending.get(event.request)
         if (!request) break
         const link = this.edges.get(event.edge)!
-        this.leaveLink(request.trace.id)
-        if (link.partitioned || link.epoch !== event.epoch) {
-          this.finish(request, 'partition', link.spec.id)
-        } else {
-          this.record('received', link.spec.target, request, link.spec.id)
-          this.receive(request, this.nodes.get(link.spec.target)!)
-        }
+        if (!this.transfers.arrive(request.trace.id, link, event.epoch)) break
+        this.record('received', link.spec.target, request, link.spec.id)
+        this.receive(request, this.nodes.get(link.spec.target)!)
         break
       }
       case 'complete': {
@@ -422,88 +402,41 @@ export class Simulation {
   private forward(request: Request, node: NodeState) {
     const links = this.downstream.get(node.spec.id) ?? []
     if (!links.length) return this.finish(request, 'success', node.spec.id)
-    let selected = links[0]
-    if (node.spec.type === 'balancer') {
-      const { healthAware } = node.spec
-      const eligible = links.filter((link) => {
-        const target = this.nodes.get(link.spec.target)!
-        return (
-          (request.trace.kind === 'read' || target.spec.type !== 'replica') &&
-          (!healthAware || (!link.partitioned && !target.offline))
-        )
-      })
-      if (!eligible.length) return this.finish(request, 'unroutable', node.spec.id)
-      switch (node.spec.strategy) {
-        case 'round-robin':
-          selected = eligible[node.cursor++ % eligible.length]
-          break
-        case 'least-connections':
-          selected = eligible.reduce((best, link) => (this.load(link) < this.load(best) ? link : best))
-          break
-        case 'random':
-          selected = eligible[Math.floor(this.sample(request, node.hash, 3) * eligible.length)]
-          break
-      }
-    }
+    const seed = this.scenario.seed
+    const selected = selectLink(node, links, this.nodes, request, seed)
+    if (!selected) return this.finish(request, 'unroutable', node.spec.id)
     request.hops++
     if (selected.partitioned) {
-      selected.dropped++
+      this.transfers.drop(selected)
       return this.finish(request, 'partition', selected.spec.id)
     }
-    if (this.sample(request, selected.hash, 4) < selected.loss) {
-      selected.dropped++
+    if (sampleRequest(seed, request, selected.hash, 4) < selected.loss) {
+      this.transfers.drop(selected)
       return this.finish(request, 'packet-loss', selected.spec.id)
     }
     const jitter =
-      Math.floor(this.sample(request, selected.hash, 5) * (selected.spec.jitterMs * 2 + 1)) -
+      Math.floor(sampleRequest(seed, request, selected.hash, 5) * (selected.spec.jitterMs * 2 + 1)) -
       selected.spec.jitterMs
-    const { delay, description } = this.transferTiming(selected, request.bytes, jitter)
+    const { delay, description } = this.transfers.start(
+      request.trace.id,
+      selected,
+      request.bytes,
+      jitter,
+      this.clock,
+    )
     this.record(
       'transfer',
       selected.spec.id,
       request,
       `${selected.spec.source} → ${selected.spec.target} · ${description}`,
     )
-    selected.inFlight++
-    selected.transferred++
     request.location = selected.spec.id
-    this.transit.set(request.trace.id, selected)
     this.schedule(this.clock + delay, {
       type: 'receive',
       request: request.trace.id,
       edge: selected.spec.id,
       epoch: selected.epoch,
     })
-  }
-
-  private transferTiming(link: LinkState, bytes: number, jitter: number) {
-    const propagation = Math.max(0, link.latencyMs + jitter)
-    const bandwidth = link.spec.bandwidthKbps ?? 0
-    if (!bandwidth) return { delay: propagation, description: `${propagation} ms propagation` }
-    const waiting = Math.max(0, link.nextTransmission - this.clock)
-    const serialization = Math.ceil((bytes * 8) / bandwidth)
-    link.nextTransmission = this.clock + waiting + serialization
-    return {
-      delay: waiting + serialization + propagation,
-      description: `${waiting} ms link queue · ${serialization} ms serialization · ${propagation} ms propagation`,
-    }
-  }
-
-  private sample(request: Request, salt: number, purpose: number) {
-    return randomUnit(this.scenario.seed, request.sourceHash, request.ordinal, salt, request.hops, purpose)
-  }
-
-  private load(link: LinkState) {
-    const node = this.nodes.get(link.spec.target)!
-    return node.active.size + node.queue.size + link.inFlight
-  }
-
-  private leaveLink(id: string) {
-    const link = this.transit.get(id)
-    if (link) {
-      link.inFlight--
-      this.transit.delete(id)
-    }
   }
 
   private autoscale(node: NodeState) {
@@ -575,7 +508,7 @@ export class Simulation {
   private finish(request: Request, outcome: 'success' | Failure, component: string, dataAccess = true) {
     const { trace } = request
     if (!this.pending.delete(trace.id)) return
-    this.leaveLink(trace.id)
+    this.transfers.release(trace.id)
     const node = request.location && this.nodes.get(request.location)
     if (node && (node.active.has(trace.id) || node.queue.has(trace.id))) {
       this.service.account(node)
@@ -642,13 +575,8 @@ export class Simulation {
         if (node) node.rate = fault.value
         break
       case 'partition':
-        if (link && !link.partitioned) {
-          link.epoch++
-          link.partitioned = true
-          link.nextTransmission = this.clock
-          for (const [id, current] of this.transit) {
-            if (current !== link) continue
-            link.dropped++
+        if (link) {
+          for (const id of this.transfers.partition(link, this.clock)) {
             const request = this.pending.get(id)
             if (request) this.finish(request, 'partition', fault.target)
             this.backgroundJobs.interruptTransfer(id, link)
@@ -668,11 +596,7 @@ export class Simulation {
   }
 
   private record(stage: Stage, component: string, request?: { trace: Trace }, detail?: string) {
-    const entry: TimelineEvent = { time: this.clock, stage, component, request: request?.trace.id, detail }
-    this.history.push(entry)
-    if (stage === 'fault') this.faultHistory.push(entry)
-    if (stage === 'failed') this.failureHistory.push(entry)
-    request?.trace.events.push(entry)
+    this.history.record(this.clock, stage, component, request?.trace, detail)
   }
 
   private componentMetrics(node: NodeState): ComponentMetrics {

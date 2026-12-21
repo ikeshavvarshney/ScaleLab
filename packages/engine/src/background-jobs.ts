@@ -2,6 +2,7 @@ import type { Failure, Stage, Trace } from './model'
 import { randomUnit } from './scheduler'
 import type { Request } from './service-stations'
 import type { LinkState, NodeState } from './topology-state'
+import type { Transfers } from './network'
 
 export type JobEvent =
   | { type: 'job-retry'; job: string }
@@ -21,12 +22,10 @@ interface JobContext {
   nodes: ReadonlyMap<string, NodeState>
   edges: ReadonlyMap<string, LinkState>
   downstream: ReadonlyMap<string, LinkState[]>
-  transit: Map<string, LinkState>
+  transfers: Transfers
   time: () => number
   seed: () => number
   account: (node: NodeState) => void
-  transferTiming: (link: LinkState, bytes: number, jitter: number) => { delay: number; description: string }
-  leaveLink: (id: string) => void
   record: (stage: Stage, component: string, entity: { trace: Trace }, detail: string) => void
   schedule: (time: number, event: JobEvent) => void
   retain: (trace: Trace) => void
@@ -87,7 +86,6 @@ export class BackgroundJobs {
   interruptTransfer(id: string, link: LinkState) {
     const job = this.jobs.get(id)
     if (!job) return
-    this.context.leaveLink(id)
     this.failJobAttempt(job, 'partition', link.spec.id)
   }
 
@@ -132,22 +130,20 @@ export class BackgroundJobs {
     job.attempt++
     if (broker.offline) return this.failJobAttempt(job, 'offline', broker.spec.id)
     if (link.partitioned) {
-      link.dropped++
+      this.context.transfers.drop(link)
       return this.failJobAttempt(job, 'partition', link.spec.id)
     }
     const sample = (purpose: number) =>
       randomUnit(this.context.seed(), job.sourceHash, job.ordinal, link.hash, job.attempt, purpose)
     if (sample(6) < link.loss) {
-      link.dropped++
+      this.context.transfers.drop(link)
       return this.failJobAttempt(job, 'packet-loss', link.spec.id)
     }
     const jitter = Math.floor(sample(7) * (link.spec.jitterMs * 2 + 1)) - link.spec.jitterMs
-    const { delay, description } = this.context.transferTiming(link, job.bytes, jitter)
-    link.transferred++
-    link.inFlight++
-    this.context.transit.set(job.trace.id, link)
+    const time = this.context.time()
+    const { delay, description } = this.context.transfers.start(job.trace.id, link, job.bytes, jitter, time)
     this.context.record('transfer', link.spec.id, job, `Attempt ${job.attempt} · ${description}`)
-    this.context.schedule(this.context.time() + delay, {
+    this.context.schedule(time + delay, {
       type: 'job-receive',
       job: job.trace.id,
       edge: link.spec.id,
@@ -156,8 +152,7 @@ export class BackgroundJobs {
   }
 
   private receiveJob(job: Job, link: LinkState, epoch: number) {
-    if (this.context.transit.get(job.trace.id) !== link || link.epoch !== epoch) return
-    this.context.leaveLink(job.trace.id)
+    if (!this.context.transfers.arrive(job.trace.id, link, epoch)) return
     const worker = this.context.nodes.get(link.spec.target)!
     if (worker.spec.type !== 'worker') return
     worker.received++

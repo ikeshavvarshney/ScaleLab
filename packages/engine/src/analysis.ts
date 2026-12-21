@@ -1,6 +1,17 @@
 import type { Scenario } from '@scalelab/schema'
 import { Simulation } from './simulation'
-import type { EngineView } from './model'
+import type { EngineView, Metrics } from './model'
+
+export function measuredMetric(metrics: Metrics | undefined, metric: Exclude<keyof Metrics, 'failures'>) {
+  if (!metrics) return null
+  if (
+    !metrics.succeeded &&
+    (metric === 'averageMs' || metric === 'p50Ms' || metric === 'p95Ms' || metric === 'p99Ms')
+  ) {
+    return null
+  }
+  return metrics[metric]
+}
 
 export function runScenario(input: unknown): EngineView {
   const simulation = new Simulation(input)
@@ -10,10 +21,9 @@ export function runScenario(input: unknown): EngineView {
 
 export function checkInvariants(scenario: Scenario, result: EngineView) {
   return (scenario.invariants ?? []).map((rule) => {
-    if (rule.metric === 'p95Ms' && result.metrics.succeeded === 0)
-      return { ...rule, actual: null, pass: false }
-    const actual = result.metrics[rule.metric]
+    const actual = measuredMetric(result.metrics, rule.metric)
     const pass =
+      actual !== null &&
       result.state === 'finished' &&
       (rule.operator === '>='
         ? actual >= rule.value

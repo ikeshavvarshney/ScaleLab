@@ -786,6 +786,11 @@ h3 {
 .recorded-progress:active .recorded-progress-track > span {
   transition: none;
 }
+@media (prefers-reduced-motion: reduce) {
+  .recorded-progress-track > span {
+    transition: none;
+  }
+}
 .recorded-progress input[type='range'] {
   position: relative;
   display: block;

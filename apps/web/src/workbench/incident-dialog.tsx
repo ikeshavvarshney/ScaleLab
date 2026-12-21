@@ -1,4 +1,5 @@
 import type { Failure, Metrics } from '@scalelab/engine'
+import { measuredMetric } from '@scalelab/engine'
 import type { Scenario } from '@scalelab/schema'
 import { ArrowDownToLine } from 'lucide-react'
 import type { IncidentReport } from '../simulation/protocol'
@@ -11,7 +12,7 @@ const outcomeRows = [
   ['Pending requests', 'pending', integer.format],
   ['P95 latency', 'p95Ms', milliseconds],
   ['Failed background jobs', 'jobsFailed', integer.format],
-] satisfies [string, keyof Metrics, (value: number) => string][]
+] satisfies [string, Exclude<keyof Metrics, 'failures'>, (value: number) => string][]
 
 export function IncidentDialog({
   scenario,
@@ -78,17 +79,15 @@ export function IncidentDialog({
             </thead>
             <tbody>
               {outcomeRows.map(([label, metric, format]) => {
-                const before = report.withoutSchedule.metrics[metric]
-                const after = report.withSchedule.metrics[metric]
-                const hasBefore = metric !== 'p95Ms' || report.withoutSchedule.metrics.succeeded > 0
-                const hasAfter = metric !== 'p95Ms' || report.withSchedule.metrics.succeeded > 0
-                const delta = after - before
+                const before = measuredMetric(report.withoutSchedule.metrics, metric)
+                const after = measuredMetric(report.withSchedule.metrics, metric)
+                const delta = before === null || after === null ? null : after - before
                 return (
                   <tr key={metric}>
                     <th scope="row">{label}</th>
-                    <td>{hasBefore ? format(before) : '—'}</td>
-                    <td>{hasAfter ? format(after) : '—'}</td>
-                    <td>{hasBefore && hasAfter ? `${delta > 0 ? '+' : ''}${format(delta)}` : '—'}</td>
+                    <td>{before === null ? '—' : format(before)}</td>
+                    <td>{after === null ? '—' : format(after)}</td>
+                    <td>{delta === null ? '—' : `${delta > 0 ? '+' : ''}${format(delta)}`}</td>
                   </tr>
                 )
               })}

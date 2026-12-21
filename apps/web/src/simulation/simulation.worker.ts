@@ -7,6 +7,7 @@ let scenario: Scenario | undefined
 let timer: ReturnType<typeof setInterval> | undefined
 let generation = 0
 let speed = 1
+let reducedMotion = false
 let stopped = false
 let loop: Simulation | undefined
 let loopTimer: ReturnType<typeof setInterval> | undefined
@@ -58,7 +59,7 @@ function play() {
     simulation?.advance(simulation.time + frame * speed, 6_000)
     if (simulation?.state !== 'running') pause()
     publish()
-    if (simulation?.state === 'finished') playLoop()
+    if (simulation?.state === 'finished' && !reducedMotion) playLoop()
   }, frame)
 }
 
@@ -107,6 +108,10 @@ self.onmessage = (message: MessageEvent<WorkerCommand>) => {
       case 'toggle-canvas-loop':
         if (loopTimer === undefined) playLoop()
         else pauseLoop()
+        break
+      case 'reduced-motion':
+        reducedMotion = command.enabled
+        if (reducedMotion && loopTimer !== undefined) pauseLoop(true)
         break
       case 'step':
         pause()

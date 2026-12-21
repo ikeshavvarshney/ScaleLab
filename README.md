@@ -64,6 +64,13 @@ The **Build** palette includes 14 component types. Use CDN edge caches to test c
 
 ![Measured differences between two architectures on the same workload](docs/screenshots/comparison.png)
 
+## Investigate overlapping faults
+
+1. Open **All examples** and load **Overlapping faults — secondary first**. In **Compare**, pin it as the baseline, then load **Overlapping faults — reserve first**. Enable **Compare five seeds** and run the comparison. Both designs finish with **two failures and 10 ms P95**.
+2. Enter `traffic:4` under **Compare a request**. The first difference is at **390 ms**. The baseline sends the request through `route-secondary` and it times out. The candidate sends it through `route-reserve` and it succeeds. With `traffic:6`, the outcomes reverse.
+3. Load **Overlapping faults — secondary first** again, run it, and select `traffic:4` in **Traces**. Choose **Reduce this failure**, then **Reduce schedule**. The two retained changes are the primary route partition and the latency increase on `secondary-db`, both at **350 ms**.
+4. Choose **Export failure evidence** and run `pnpm cli verify-failure ./scalelab-failure.json` using the downloaded file path. The CLI reproduces the same request, route, and timeout at **470 ms**. Removing either retained change breaks that reproduction.
+
 ## Verify it
 
 ```sh

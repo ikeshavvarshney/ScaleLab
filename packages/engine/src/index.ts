@@ -1,6 +1,6 @@
 export { Scheduler, randomUnit, stableId } from './scheduler'
 export { Simulation } from './simulation'
-export { checkInvariants, difference, findings, runScenario } from './analysis'
+export { checkInvariants, difference, findings, measuredMetric, runScenario } from './analysis'
 export { comparisonFaultTargets, compareRequest, compareScenarios, runComparison } from './comparison'
 export { minimizeFaults, requestPath } from './fault-reduction'
 export { createFailureReproduction, verifyFailureReproduction } from './failure-reproduction'

@@ -4,6 +4,102 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { budgetBoundaryScenario } from '../fixtures/event-budget'
 
+test('explains equal aggregate results and exports the two faults behind a timeout', async ({ page }) => {
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const secondary = page.getByRole('button', { name: /Overlapping faults.*secondary first/ })
+  const reserve = page.getByRole('button', { name: /Overlapping faults.*reserve first/ })
+  await page.goto('/#workbench')
+  await expect(page.getByText('Saved locally', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await button('All examples').click()
+  await secondary.click()
+  await button('Compare').click()
+  await button('Pin current as baseline').click()
+  await reserve.click()
+  await button('Compare').click()
+  await page.getByLabel('Compare five seeds').check()
+  await button('Run comparison').click()
+  const failureRow = page
+    .getByRole('row')
+    .filter({ has: page.getByRole('rowheader', { name: 'Failed requests' }) })
+  await expect(failureRow.getByRole('cell')).toHaveText(['2', '2', '0', '0%'])
+  const compare = page.getByRole('region', { name: 'Request comparison' })
+  await compare.getByLabel('Request ID').fill('traffic:4')
+  await button('Compare request').click()
+  const difference = page.getByRole('region', { name: 'First trace difference' })
+  await expect(difference).toContainText('390 ms · transfer · route-secondary')
+  await expect(difference).toContainText('390 ms · transfer · route-reserve')
+  await expect(page.getByRole('region', { name: 'Baseline trace' })).toContainText('timeout')
+  await expect(page.getByRole('region', { name: 'Candidate trace' })).toContainText('success')
+  await button('Close dialog').click()
+  await secondary.click()
+  await button('Run').click()
+  await expect(page.getByText('Run complete', { exact: true })).toBeVisible()
+  await page.getByRole('tab', { name: 'Traces' }).click()
+  await button('traffic:4 timeout').click()
+  await button('Reduce this failure').click()
+  await button('Reduce schedule').click()
+  const retained = page.getByRole('region', { name: 'Retained faults' })
+  await expect(retained.getByRole('listitem')).toHaveCount(2)
+  await expect(retained).toContainText('partition · route-primary')
+  await expect(retained).toContainText('latency · secondary-db')
+  const pendingDownload = page.waitForEvent('download')
+  await button('Export failure evidence').click()
+  const download = await pendingDownload
+  const binary = fileURLToPath(import.meta.resolve('tsx/cli'))
+  const entry = fileURLToPath(new URL('../../apps/cli/src/index.ts', import.meta.url))
+  const result = JSON.parse(
+    execFileSync(process.execPath, [binary, entry, 'verify-failure', await download.path()], {
+      encoding: 'utf8',
+      timeout: 15_000,
+    }),
+  )
+  expect(result).toMatchObject({ pass: true, expected: { requestId: 'traffic:4', finishedMs: 470 } })
+})
+
+test('leaves latency and deltas unavailable when either comparison run has no successes', async ({
+  page,
+}) => {
+  await page.goto('/#workbench')
+  await expect(page.getByText('Saved locally', { exact: true })).toBeVisible({ timeout: 15_000 })
+  const scenario = budgetBoundaryScenario(4)
+  const withoutSuccess = {
+    ...scenario,
+    edges: scenario.edges.map((edge) => ({ ...edge, loss: 1 })),
+  }
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const apply = async (input: typeof scenario) => {
+    await button('Scenario JSON').click()
+    await page.locator('.cm-content').fill(JSON.stringify(input))
+    await button('Apply JSON').click()
+  }
+  const metric = (name: string) =>
+    page
+      .getByRole('row')
+      .filter({ has: page.getByRole('rowheader', { name, exact: true }) })
+      .getByRole('cell')
+
+  await apply(scenario)
+  await button('Compare').click()
+  await button('Pin current as baseline').click()
+  await apply(withoutSuccess)
+  await button('Compare').click()
+  await page.getByLabel('Compare five seeds').check()
+  await button('Run comparison').click()
+  for (const name of ['Mean latency (ms)', 'P50 latency (ms)', 'P95 latency (ms)', 'P99 latency (ms)']) {
+    await expect(metric(name)).toHaveText(['5', '—', '—', '—'])
+  }
+  await expect(metric('Failed requests')).toHaveText(['0', '1', '1', '—'])
+  await expect(
+    page.getByRole('region', { name: 'Paired seed results' }).getByRole('row').nth(1),
+  ).toContainText('5 → —')
+
+  await button('Replace baseline').click()
+  await apply(scenario)
+  await button('Compare').click()
+  await button('Run comparison').click()
+  await expect(metric('P95 latency (ms)')).toHaveText(['—', '5', '—', '—'])
+})
+
 test('maps a removed fault target and replays the downloaded experiment through the CLI', async ({
   page,
 }) => {

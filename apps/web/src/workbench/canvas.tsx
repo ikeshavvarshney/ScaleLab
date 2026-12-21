@@ -182,6 +182,7 @@ interface CanvasProps {
   metrics: ComponentMetrics[]
   selected?: string
   playing: boolean
+  reducedMotion: boolean
   highlighted?: GraphHighlight
   links: LinkMetrics[]
   traffic: ReadonlyMap<string, number>
@@ -199,6 +200,7 @@ export function Canvas(props: CanvasProps) {
     metrics,
     selected,
     playing,
+    reducedMotion,
     highlighted,
     links,
     traffic,
@@ -244,7 +246,7 @@ export function Canvas(props: CanvasProps) {
   const edges = useMemo(() => {
     const linkMetrics = new Map(links.map((link) => [link.id, link]))
     const particles = new Map<string, number>()
-    if (playing && traffic.size) {
+    if (playing && !reducedMotion && traffic.size) {
       const busiest = [...traffic.entries()].sort(([, left], [, right]) => right - left)
       const perLink = Math.max(1, Math.floor(particleBudget / busiest.length))
       for (const [id, count] of busiest.slice(0, particleBudget)) {
@@ -276,7 +278,7 @@ export function Canvas(props: CanvasProps) {
           : '',
       ].join(' '),
     }))
-  }, [highlighted, links, playing, scenario.edges, selected, traffic])
+  }, [highlighted, links, playing, reducedMotion, scenario.edges, selected, traffic])
   const onConnect = (connection: Connection) => connect(connection.source, connection.target)
   const changeSelection = (id: string, selected: boolean) => {
     select((current) => (selected ? id : current === id ? undefined : current))

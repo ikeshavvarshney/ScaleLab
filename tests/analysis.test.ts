@@ -4,13 +4,14 @@ import {
   compareRequest,
   compareScenarios,
   createFailureReproduction,
+  measuredMetric,
   minimizeFaults,
   runScenario,
   Simulation,
   verifyFailureReproduction,
 } from '@scalelab/engine'
 import type { ArchitectureNode, Scenario } from '@scalelab/schema'
-import { component, example, link } from '@scalelab/scenarios'
+import { component, example, exampleNames, link } from '@scalelab/scenarios'
 
 function outages(count: number): Scenario {
   const nodes: ArchitectureNode[] = []
@@ -29,7 +30,63 @@ function outages(count: number): Scenario {
   return { ...example(1), durationMs: 10, nodes, edges, faults }
 }
 
+it('distinguishes a measured zero-millisecond latency from a run without samples', () => {
+  const scenario = outages(1)
+  scenario.nodes[1] = component('queue', 'server-0')
+  scenario.nodes.push(component('worker', 'worker'))
+  scenario.edges.push({ ...link('server-0', 'worker'), latencyMs: 0, jitterMs: 0 })
+  scenario.faults = []
+  const measured = runScenario(scenario).metrics
+  const missing = runScenario(outages(1)).metrics
+  expect(measured.succeeded).toBe(1)
+  expect(missing.succeeded).toBe(0)
+  for (const key of ['averageMs', 'p50Ms', 'p95Ms', 'p99Ms'] as const) {
+    expect(measuredMetric(measured, key)).toBe(0)
+    expect(measuredMetric(missing, key)).toBeNull()
+  }
+  expect(measuredMetric(missing, 'succeeded')).toBe(0)
+  expect(measuredMetric(undefined, 'p95Ms')).toBeNull()
+})
+
 describe('paired comparison', () => {
+  it('explains equal aggregate results with different failed requests and isolates the overlapping faults', () => {
+    const baseline = example(exampleNames.indexOf('Overlapping faults — secondary first'))
+    const candidate = example(exampleNames.indexOf('Overlapping faults — reserve first'))
+    expect(runScenario(baseline).metrics).toEqual(runScenario(candidate).metrics)
+    const fourth = compareRequest(baseline, candidate, 'traffic:4')
+    expect(fourth.divergence).toMatchObject({
+      step: 4,
+      baseline: { time: 390, stage: 'transfer', component: 'route-secondary' },
+      candidate: { time: 390, stage: 'transfer', component: 'route-reserve' },
+    })
+    expect(fourth.baseline.trace?.outcome).toBe('timeout')
+    expect(fourth.variant.trace?.outcome).toBe('success')
+    expect(compareRequest(baseline, candidate, 'traffic:6')).toMatchObject({
+      baseline: { trace: { outcome: 'success' } },
+      variant: { trace: { outcome: 'timeout' } },
+    })
+    expect(compareRequest(baseline, candidate, 'traffic:1').divergence).toBeNull()
+
+    const reduction = minimizeFaults(baseline, 'timeout', 1, {
+      target: 'secondary-db',
+      requestId: 'traffic:4',
+      path: ['ingress', 'route-secondary', 'secondary-db'],
+    })
+    const { faults } = reduction.scenario
+    expect(reduction.localMinimum).toBe(true)
+    expect(faults).toEqual([
+      { kind: 'partition', target: 'route-primary', atMs: 350 },
+      { kind: 'latency', target: 'secondary-db', atMs: 350, value: 120 },
+    ])
+    const evidence = createFailureReproduction(reduction.scenario, reduction.witness)
+    expect(verifyFailureReproduction(evidence)).toMatchObject({ pass: true, expected: { finishedMs: 470 } })
+    for (const fault of faults) {
+      expect(
+        verifyFailureReproduction({ ...evidence, scenario: { ...evidence.scenario, faults: [fault] } }).pass,
+      ).toBe(false)
+    }
+  })
+
   it('requires an explicit compatible remapping and preserves every fault on that target', () => {
     const baseline = outages(2)
     baseline.faults.push({ kind: 'up', target: 'server-0', atMs: 8 })

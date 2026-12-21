@@ -3,7 +3,8 @@ import { init, use } from 'echarts/core'
 import { LineChart } from 'echarts/charts'
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import type { Metrics } from '@scalelab/engine'
+import { measuredMetric, type Metrics } from '@scalelab/engine'
+import { useReducedMotion } from '../use-reduced-motion'
 
 use([LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 
@@ -15,6 +16,7 @@ export interface Sample {
 export default function Charts({ samples, light }: { samples: Sample[]; light: boolean }) {
   const host = useRef<HTMLDivElement>(null)
   const chart = useRef<ReturnType<typeof init> | undefined>(undefined)
+  const reducedMotion = useReducedMotion()
   useEffect(() => {
     if (!host.current) return
     const instance = init(host.current, undefined, { renderer: 'canvas' })
@@ -39,7 +41,7 @@ export default function Charts({ samples, light }: { samples: Sample[]; light: b
     const label = light ? '#56617a' : '#a1adc1'
     const grid = light ? '#dce2ed' : '#2a3444'
     chart.current?.setOption({
-      animation: true,
+      animation: !reducedMotion,
       animationDuration: 0,
       animationDurationUpdate: 180,
       animationEasingUpdate: 'cubicOut',
@@ -82,11 +84,11 @@ export default function Charts({ samples, light }: { samples: Sample[]; light: b
           type: 'line',
           yAxisIndex: 1,
           showSymbol: false,
-          data: samples.map(({ time, metrics }) => [time / 1000, metrics.succeeded ? metrics.p95Ms : null]),
+          data: samples.map(({ time, metrics }) => [time / 1000, measuredMetric(metrics, 'p95Ms')]),
         },
       ],
     })
-  }, [samples, light])
+  }, [samples, light, reducedMotion])
   return (
     <div
       ref={host}

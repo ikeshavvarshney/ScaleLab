@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Zap } from 'lucide-react'
 import type { EngineView } from '@scalelab/engine'
 import { checkInvariants } from '@scalelab/engine'
 import { invariantSchema, limits } from '@scalelab/schema'
@@ -211,5 +212,57 @@ export function RegressionRules({
         })}
       </ul>
     </section>
+  )
+}
+
+export function SimulationSettings({
+  scenario,
+  view,
+  edit,
+  openReduction,
+  close,
+}: {
+  scenario: Scenario
+  view?: EngineView
+  edit: (update: (scenario: Scenario) => Scenario) => void
+  openReduction: () => void
+  close: () => void
+}) {
+  return (
+    <Modal title="Simulation settings" onClose={close}>
+      <div className="form-grid">
+        <NumberField
+          label="Duration (ms)"
+          value={scenario.durationMs}
+          min={1}
+          max={limits.durationMs}
+          set={(durationMs) => edit((current) => ({ ...current, durationMs }))}
+        />
+        <NumberField
+          label="Seed"
+          value={scenario.seed}
+          min={0}
+          max={0xffff_ffff}
+          set={(seed) => edit((current) => ({ ...current, seed }))}
+        />
+        <NumberField
+          label="Event budget"
+          value={scenario.eventBudget}
+          min={1}
+          max={limits.events}
+          set={(eventBudget) => edit((current) => ({ ...current, eventBudget }))}
+        />
+      </div>
+      <RegressionRules
+        scenario={scenario}
+        view={view}
+        apply={(invariants) => edit((current) => ({ ...current, invariants }))}
+      />
+      <div className="dialog-actions">
+        <Button onClick={openReduction}>
+          <Zap size={15} /> Minimize failure scenario
+        </Button>
+      </div>
+    </Modal>
   )
 }

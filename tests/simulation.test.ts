@@ -531,6 +531,24 @@ describe('asynchronous infrastructure', () => {
     expect(jobsCompleted).toBe(1)
   })
 
+  it('releases each partitioned job transfer once and ignores arrivals from the previous link epoch', () => {
+    const broker = { ...component('queue', 'q'), retries: 1, retryMs: 7 }
+    const worker = { ...component('worker', 'w'), serviceMs: 1 }
+    const workerLink = { ...makeLink('q', 'w'), latencyMs: 10 }
+    const scenario = minimal([traffic(20), broker, worker], [makeLink('t', 'q'), workerLink], 72)
+    scenario.faults = [
+      { kind: 'partition', target: workerLink.id, atMs: 42 },
+      { kind: 'restore', target: workerLink.id, atMs: 46 },
+    ]
+    const simulation = new Simulation(scenario)
+    simulation.advance(50)
+    const linkMetrics = () => simulation.snapshot().links.find(({ id }) => id === workerLink.id)
+    expect(linkMetrics()).toMatchObject({ active: 1, transferred: 2, dropped: 1 })
+    simulation.advance()
+    expect(linkMetrics()).toMatchObject({ active: 0, transferred: 2, dropped: 1 })
+    expect(simulation.trace('t:1:job')).toMatchObject({ outcome: 'success', finished: 60 })
+  })
+
   it('counts stale replica reads and restores monotonic versions after recovery', () => {
     const reads = { ...traffic(100), id: 'reads' }
     const writes = { ...traffic(20), id: 'writes', readRatio: 0 } as ArchitectureNode

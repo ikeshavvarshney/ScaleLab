@@ -135,20 +135,29 @@ test('eases recorded progress and loops only the canvas after one pass', async (
   await expect(pauseLoop).toHaveCount(0)
 })
 
-test('animates requests and progress with the system reduced-motion preference enabled', async ({ page }) => {
+test('respects reduced motion while showing link activity and recorded progress', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/#workbench')
-  await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
+  await expect(page.getByText('Saved locally', { exact: true })).toBeVisible({ timeout: 15_000 })
+  const scenario = { ...example(1), durationMs: 1800 }
+  await page.getByLabel('Import scenario file').setInputFiles({
+    name: 'reduced-motion.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(scenario)),
+  })
+  const seek = page.getByRole('slider', { name: 'Seek virtual time' })
+  await expect(seek).toHaveAttribute('max', '1800')
   await page.getByRole('button', { name: 'Run', exact: true }).click()
   await expect(page.locator('.react-flow__edge.active-link').first()).toBeAttached()
-  const arrow = page.locator('.traffic-particle').first()
-  await expect(arrow).toBeAttached()
-  await expect
-    .poll(() =>
-      arrow.locator('animateMotion').evaluate((motion: SVGAnimationElement) => motion.getCurrentTime()),
-    )
-    .toBeGreaterThan(0)
-  await expect(page.locator('.recorded-progress-fill')).toHaveCSS('transition-duration', '0.21s')
+  await expect(page.locator('.traffic-particle')).toHaveCount(0)
+  await expect(page.locator('.recorded-progress-fill')).toHaveCSS('transition-duration', '0s')
+  await expect(page.getByText('Run complete', { exact: true })).toBeVisible()
+  await expect(seek).toHaveValue('1800')
+  const playLoop = page.getByRole('button', { name: 'Play canvas loop' })
+  await expect(playLoop).toBeVisible()
+  await playLoop.click()
+  await expect(page.locator('.react-flow__edge.active-link').first()).toBeAttached()
+  await expect(page.locator('.traffic-particle')).toHaveCount(0)
 })
 
 test('expands the canvas when telemetry is collapsed and fits narrow screens', async ({ page }) => {

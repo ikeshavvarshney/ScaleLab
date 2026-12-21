@@ -171,6 +171,19 @@
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .home-intro,
+  .home-preview {
+    animation: none;
+  }
+  .home-launch svg {
+    transition: none;
+  }
+  .home-launch:hover svg {
+    transform: none;
+  }
+}
+
 @media (max-width: 920px) {
   .home-header,
   .home-main {

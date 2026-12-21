@@ -47,6 +47,7 @@ export type WorkerCommand =
   | { type: 'load'; scenario: Scenario }
   | { type: 'play' | 'pause' | 'step' | 'stop' | 'reset' }
   | { type: 'toggle-canvas-loop' }
+  | { type: 'reduced-motion'; enabled: boolean }
   | { type: 'speed'; value: number }
   | { type: 'seek'; time: number }
   | { type: 'restore'; checkpoint: Checkpoint }

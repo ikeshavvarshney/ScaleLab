@@ -3,6 +3,7 @@ import { limits } from '@scalelab/schema'
 
 import { component, link } from './components'
 import { advancedExamples } from './advanced'
+import { overlappingFaultExamples } from './overlapping-faults'
 
 export { component, link } from './components'
 
@@ -149,6 +150,7 @@ const scenarios: Scenario[] = [
     ],
     edges: [link('traffic', 'balancer'), link('balancer', 'database'), link('balancer', 'replica')],
   },
+  ...overlappingFaultExamples,
 ]
 export const exampleNames = scenarios.map((scenario) => scenario.name)
 export function example(index = 0): Scenario {

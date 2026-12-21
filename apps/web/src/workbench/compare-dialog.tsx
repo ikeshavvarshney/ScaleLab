@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react'
-import { comparisonFaultTargets, difference } from '@scalelab/engine'
+import { comparisonFaultTargets, difference, measuredMetric } from '@scalelab/engine'
 import type { FaultTargetMapping, Scenario } from '@scalelab/schema'
 import type { Comparison, PairedTrace } from '../simulation/protocol'
 import { TraceEvidence } from './trace-evidence'
-import { Button, Modal, downloadJson, number, percent } from './ui'
+import { Button, Modal, downloadJson, milliseconds, number, percent } from './ui'
 
 export function CompareDialog({
   baseline,
@@ -141,6 +141,9 @@ export function CompareDialog({
           {completeSeeds.length !== result.seeds.length && (
             <p className="field-error">A run exhausted its resource budget. These results are partial.</p>
           )}
+          {(!result.baseline.metrics.succeeded || !result.variant.metrics.succeeded) && (
+            <p className="dialog-copy">Latency is unavailable for runs with no successful requests.</p>
+          )}
           <table className="telemetry-table">
             <thead>
               <tr>
@@ -153,17 +156,17 @@ export function CompareDialog({
             </thead>
             <tbody>
               {metrics.map(([label, key]) => {
-                const a = result.baseline.metrics[key]
-                const b = result.variant.metrics[key]
-                const delta = difference(a, b)
+                const a = measuredMetric(result.baseline.metrics, key)
+                const b = measuredMetric(result.variant.metrics, key)
+                const delta = a === null || b === null ? null : difference(a, b)
                 const format = key === 'cacheHitRatio' ? percent : number.format
                 return (
                   <tr key={key}>
                     <th>{label}</th>
-                    <td>{format(a)}</td>
-                    <td>{format(b)}</td>
-                    <td>{format(delta.absolute)}</td>
-                    <td>{delta.percentage === null ? '—' : `${number.format(delta.percentage)}%`}</td>
+                    <td>{a === null ? '—' : format(a)}</td>
+                    <td>{b === null ? '—' : format(b)}</td>
+                    <td>{delta ? format(delta.absolute) : '—'}</td>
+                    <td>{delta?.percentage == null ? '—' : `${number.format(delta.percentage)}%`}</td>
                   </tr>
                 )
               })}
@@ -352,20 +355,52 @@ function RequestComparison({
         </Button>
       </form>
       {pairedTrace && pairedTrace.requestId === requestId.trim() && pairedTrace.seed === seed && (
-        <div className="paired-traces">
-          {(
-            [
-              ['Baseline trace', pairedTrace.baseline],
-              ['Candidate trace', pairedTrace.variant],
-            ] as const
-          ).map(([label, run]) => (
-            <section key={label} aria-label={label}>
-              <h4>{label}</h4>
-              {run.state !== 'finished' && <p>Partial run</p>}
-              {run.trace ? <TraceEvidence trace={run.trace} /> : <p>Request did not arrive in this run.</p>}
-            </section>
-          ))}
-        </div>
+        <>
+          <section aria-label="First trace difference">
+            {pairedTrace.divergence ? (
+              <>
+                <h4>First trace difference · event {pairedTrace.divergence.step}</h4>
+                <dl className="details">
+                  {(
+                    [
+                      ['Baseline', pairedTrace.divergence.baseline],
+                      ['Candidate', pairedTrace.divergence.candidate],
+                    ] as const
+                  ).map(([label, event]) => (
+                    <div key={label}>
+                      <dt>{label}</dt>
+                      <dd>
+                        {event
+                          ? `${milliseconds(event.time)} · ${event.stage} · ${event.component}${event.detail ? ` · ${event.detail}` : ''}`
+                          : 'No corresponding event'}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </>
+            ) : (
+              <p className="dialog-copy">
+                {pairedTrace.baseline.trace
+                  ? 'The recorded traces match.'
+                  : 'Neither run recorded the requested trace.'}
+              </p>
+            )}
+          </section>
+          <div className="paired-traces">
+            {(
+              [
+                ['Baseline trace', pairedTrace.baseline],
+                ['Candidate trace', pairedTrace.variant],
+              ] as const
+            ).map(([label, run]) => (
+              <section key={label} aria-label={label}>
+                <h4>{label}</h4>
+                {run.state !== 'finished' && <p>Partial run</p>}
+                {run.trace ? <TraceEvidence trace={run.trace} /> : <p>Request did not arrive in this run.</p>}
+              </section>
+            ))}
+          </div>
+        </>
       )}
     </>
   )

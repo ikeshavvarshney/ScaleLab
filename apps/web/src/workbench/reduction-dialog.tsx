@@ -111,6 +111,22 @@ export function ReductionDialog({
               ? 'Reached the search limit. Additional faults may be removable.'
               : 'Removing any single remaining fault breaks the selected condition.'}
           </p>
+          {result.scenario.faults.length > 0 && (
+            <section aria-label="Retained faults">
+              <h4>Retained faults</h4>
+              <ul className="schedule-list">
+                {result.scenario.faults.map((fault, index) => (
+                  <li key={index}>
+                    <span className="mono">{fault.atMs} ms</span>
+                    <span>
+                      {fault.kind} · {fault.target}
+                      {'value' in fault && ` · ${fault.value}`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <details open>
             <summary>Matching failure trace</summary>
             <TraceEvidence trace={result.witness} />

@@ -11,7 +11,7 @@ import {
   Timer,
   Zap,
 } from 'lucide-react'
-import { findings } from '@scalelab/engine'
+import { findings, measuredMetric } from '@scalelab/engine'
 import type { EngineView, Trace } from '@scalelab/engine'
 import type { Scenario } from '@scalelab/schema'
 import type { Sample } from './charts'
@@ -40,7 +40,7 @@ export const MetricsBar = memo(function MetricsBar({ view }: { view?: EngineView
     },
     {
       title: 'P95 latency',
-      value: metrics?.succeeded ? metrics.p95Ms : undefined,
+      value: measuredMetric(metrics, 'p95Ms') ?? undefined,
       unit: 'ms',
       icon: Timer,
       tone: 'violet',

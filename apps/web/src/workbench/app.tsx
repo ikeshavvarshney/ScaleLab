@@ -1,47 +1,36 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, RefObject } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import type { RefObject } from 'react'
 import { ReactFlowProvider } from '@xyflow/react'
-import { AudioLines, Clock3, Code2, Database, Pause, Play, Save, Undo2, X, Zap } from 'lucide-react'
+import { AudioLines, Code2, Database, Pause, Play, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { limits, parseScenario } from '@scalelab/schema'
+import { limits } from '@scalelab/schema'
 import type { ArchitectureNode, Fault, Scenario } from '@scalelab/schema'
-import type { Checkpoint, EngineView, Trace } from '@scalelab/engine'
+import type { EngineView, Trace } from '@scalelab/engine'
 import { requestPath } from '@scalelab/engine'
 import { addCatalogCache, component, link } from '@scalelab/scenarios'
 import { AnimatedNumber } from './animated-number'
 import { Canvas } from './canvas'
 import type { GraphHighlight } from './canvas'
-import { FaultDialog, RegressionRules } from './dialogs'
+import { FaultDialog, SimulationSettings } from './dialogs'
 import { CompareDialog } from './compare-dialog'
 import { ReductionDialog } from './reduction-dialog'
 import type { ReductionFilter } from './reduction-dialog'
-import { useAnalysis } from './use-analysis'
-import { Inspector, NumberField } from './inspector'
+import { Inspector } from './inspector'
 import { IncidentDialog } from './incident-dialog'
 import { Observability } from './observability'
-import { usePlayback } from './use-playback'
+import { useSimulationSession } from './use-simulation-session'
 import { ProjectToolbar } from './project-toolbar'
-import { RunControls } from './run-controls'
+import { ReplayControls, RunControls } from './run-controls'
 import { useEditor } from './store'
 import { useDraft } from './use-draft'
 import { WorkspaceLibrary } from './workspace-library'
 import { readTheme } from '../theme'
-import { Button, IconButton, Modal, seconds } from './ui'
+import { useReducedMotion } from '../use-reduced-motion'
+import { IconButton, Modal, seconds } from './ui'
 
 type Dialog = 'faults' | 'json' | 'compare' | 'settings' | 'help' | 'minimize' | 'incident'
 const emptyMetrics: EngineView['components'] = []
 const JsonDialog = lazy(() => import('./json-dialog'))
-
-function simulationSignature(scenario: Scenario) {
-  return JSON.stringify({
-    seed: scenario.seed,
-    durationMs: scenario.durationMs,
-    eventBudget: scenario.eventBudget,
-    faults: scenario.faults,
-    edges: scenario.edges,
-    nodes: scenario.nodes.map((node) => ({ ...node, name: '', x: 0, y: 0 })),
-  })
-}
 
 export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> }) {
   const { scenario, edit, undo, redo, past, future, open } = useEditor()
@@ -59,6 +48,11 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
     target: '',
     requestId: '',
   })
+  const idCounter = useRef(0)
+  const clearHighlight = useCallback(() => setHighlighted(undefined), [])
+  const reducedMotion = useReducedMotion()
+  const session = useSimulationSession(scenario, reducedMotion, setNotice, clearHighlight)
+  const { validation, playback, analysis, run } = session
   const {
     comparison,
     pairedTrace,
@@ -69,20 +63,9 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
     setError: setAnalysisError,
     run: analyze,
     cancel: cancelAnalysis,
-    clearResults,
     clearComparison,
     clearReduction: setMinimized,
-  } = useAnalysis()
-  const loadedSignature = useRef<string>(null)
-  const [bookmark, setBookmark] = useState<Checkpoint>()
-  const idCounter = useRef(0)
-  const validation = useMemo(() => {
-    try {
-      return { data: parseScenario(scenario), error: '' }
-    } catch (error) {
-      return { data: undefined, error: error instanceof Error ? error.message : String(error) }
-    }
-  }, [scenario])
+  } = analysis
   const restoreDraft = useCallback(
     (draft: Scenario) => {
       open(draft)
@@ -91,44 +74,9 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
     [open],
   )
   const status = useDraft(draftStorage, validation.data, restoreDraft, setNotice)
-  const playback = usePlayback(setNotice)
-  const {
-    view,
-    trace,
-    samples,
-    playing,
-    stopped,
-    activeLinks,
-    canvasLoop,
-    checkpoint,
-    send,
-    requestTrace,
-    seek,
-    clearRecording,
-    setTrace,
-  } = playback
+  const { view, trace, samples, playing, stopped, activeLinks, canvasLoop, send, requestTrace, seek } =
+    playback
   const openIncident = useCallback(() => setDialog('incident'), [])
-
-  useEffect(() => {
-    if (validation.data) {
-      const signature = simulationSignature(validation.data)
-      if (signature === loadedSignature.current) return
-      loadedSignature.current = signature
-      send({ type: 'load', scenario: validation.data })
-    } else {
-      loadedSignature.current = null
-      send({ type: 'pause' })
-      clearRecording()
-    }
-    setTrace(undefined)
-    setHighlighted(undefined)
-    setBookmark(undefined)
-    clearResults()
-  }, [validation, send, clearResults, clearRecording, setTrace])
-
-  useEffect(() => {
-    setMinimized(undefined)
-  }, [scenario, setMinimized])
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -139,15 +87,6 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
     }
   }, [theme])
 
-  const run = useCallback(() => {
-    if (!validation.data) return
-    if (playing) send({ type: 'pause' })
-    else {
-      if (stopped || view?.state === 'finished' || view?.state === 'budget') send({ type: 'reset' })
-      send({ type: 'play' })
-    }
-  }, [playing, send, stopped, validation, view?.state])
-
   const node = scenario.nodes.find((item) => item.id === selected)
   const edge = scenario.edges.find((item) => item.id === selected)
   const metric = view?.components.find((item) => item.id === selected)
@@ -156,7 +95,7 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
   const graphTraffic = canvasLoop?.traffic ?? activeLinks
   const recordedTime = Math.min(view?.time ?? 0, scenario.durationMs)
   const openProject = (value: Scenario) => {
-    loadedSignature.current = null
+    session.openProject()
     open(value)
     select(value.nodes.find((node) => node.type === 'traffic')?.id)
     setHighlighted(undefined)
@@ -337,7 +276,7 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
                 </button>
               )}
               {graphPlaying && graphTraffic.size > 0 && (
-                <span className="canvas-traffic-label" title="Arrows sample observed link activity">
+                <span className="canvas-traffic-label" title="Highlighted links carry sampled requests">
                   <span />
                   Request flow
                 </span>
@@ -363,6 +302,7 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
                 metrics={validation.data ? (graph?.components ?? emptyMetrics) : emptyMetrics}
                 selected={selected}
                 playing={graphPlaying}
+                reducedMotion={reducedMotion}
                 highlighted={highlighted}
                 structuralKey={fitKey}
                 select={select}
@@ -381,51 +321,16 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
               </details>
             )}
           </div>
-          <div className="scrubber">
-            <Clock3 size={14} />
-            <span className="mono recorded-time" title="Recorded run time">
-              <AnimatedNumber value={recordedTime} format={seconds} />
-            </span>
-            <div
-              className="recorded-progress"
-              style={{ '--position': recordedTime / scenario.durationMs } as CSSProperties}
-            >
-              <div className="recorded-progress-track" aria-hidden="true">
-                <span className="recorded-progress-fill" />
-                <span className="recorded-progress-thumb" />
-              </div>
-              <input
-                type="range"
-                aria-label="Seek virtual time"
-                min={0}
-                max={scenario.durationMs}
-                step={1}
-                value={recordedTime}
-                disabled={!validation.data}
-                onChange={(event) => seek(Number(event.target.value))}
-              />
-            </div>
-            <span className="mono">{seconds(scenario.durationMs)}</span>
-            <IconButton
-              label="Save replay checkpoint"
-              onClick={() => {
-                if (checkpoint.current) {
-                  setBookmark(checkpoint.current)
-                  setNotice('Replay checkpoint saved for this run.')
-                }
-              }}
-              disabled={!validation.data || !view?.processed}
-            >
-              <Save size={14} />
-            </IconButton>
-            <IconButton
-              label="Restore replay checkpoint"
-              disabled={!bookmark}
-              onClick={() => bookmark && send({ type: 'restore', checkpoint: bookmark })}
-            >
-              <Undo2 size={14} />
-            </IconButton>
-          </div>
+          <ReplayControls
+            duration={scenario.durationMs}
+            time={recordedTime}
+            valid={Boolean(validation.data)}
+            canSave={Boolean(view?.processed)}
+            canRestore={session.canRestore}
+            seek={seek}
+            save={session.saveCheckpoint}
+            restore={session.restoreCheckpoint}
+          />
         </div>
 
         <Observability
@@ -510,6 +415,7 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0 }}
+            transition={reducedMotion ? { duration: 0 } : undefined}
           >
             <span>{notice}</span>
             <IconButton label="Dismiss notification" onClick={() => setNotice('')}>
@@ -602,41 +508,13 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
         />
       )}
       {dialog === 'settings' && (
-        <Modal title="Simulation settings" onClose={close}>
-          <div className="form-grid">
-            <NumberField
-              label="Duration (ms)"
-              value={scenario.durationMs}
-              min={1}
-              max={limits.durationMs}
-              set={(durationMs) => edit((current) => ({ ...current, durationMs }))}
-            />
-            <NumberField
-              label="Seed"
-              value={scenario.seed}
-              min={0}
-              max={0xffff_ffff}
-              set={(seed) => edit((current) => ({ ...current, seed }))}
-            />
-            <NumberField
-              label="Event budget"
-              value={scenario.eventBudget}
-              min={1}
-              max={limits.events}
-              set={(eventBudget) => edit((current) => ({ ...current, eventBudget }))}
-            />
-          </div>
-          <RegressionRules
-            scenario={scenario}
-            view={validation.data ? view : undefined}
-            apply={(invariants) => edit((current) => ({ ...current, invariants }))}
-          />
-          <div className="dialog-actions">
-            <Button onClick={() => setDialog('minimize')}>
-              <Zap size={15} /> Minimize failure scenario
-            </Button>
-          </div>
-        </Modal>
+        <SimulationSettings
+          scenario={scenario}
+          view={validation.data ? view : undefined}
+          edit={edit}
+          openReduction={() => setDialog('minimize')}
+          close={close}
+        />
       )}
       {dialog === 'minimize' && (
         <ReductionDialog

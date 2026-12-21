@@ -1,7 +1,7 @@
 import { comparisonPlanSchema, parseScenario, supportsFaultTarget } from '@scalelab/schema'
 import type { ComparisonPlan, Fault, FaultTargetMapping, Scenario } from '@scalelab/schema'
-import type { EngineView } from './model'
-import { runScenario } from './analysis'
+import type { EngineView, Trace } from './model'
+import { measuredMetric, runScenario } from './analysis'
 import { Simulation } from './simulation'
 
 export function comparisonFaultTargets(reference: Scenario, candidate: Scenario) {
@@ -69,8 +69,8 @@ function matchedCandidate(
 }
 
 function seedMetrics(view: EngineView) {
-  const { failed, throughput, p95Ms, succeeded } = view.metrics
-  return { state: view.state, failed, throughput, p95Ms: succeeded ? p95Ms : null }
+  const { failed, throughput } = view.metrics
+  return { state: view.state, failed, throughput, p95Ms: measuredMetric(view.metrics, 'p95Ms') }
 }
 
 export function compareScenarios(
@@ -156,5 +156,24 @@ export function compareRequest(
     return { state: simulation.state, trace }
   }
   const shared = matchedCandidate(reference, candidate, faultTargets)
-  return { requestId, seed, baseline: match(reference), variant: match(shared) }
+  const baseline = match(reference)
+  const variant = match(shared)
+  return { requestId, seed, baseline, variant, divergence: firstDivergence(baseline.trace, variant.trace) }
+}
+
+function firstDivergence(baseline?: Trace, candidate?: Trace) {
+  const steps = Math.max(baseline?.events.length ?? 0, candidate?.events.length ?? 0)
+  for (let index = 0; index < steps; index++) {
+    const before = baseline?.events[index]
+    const after = candidate?.events[index]
+    if (
+      before?.stage !== after?.stage ||
+      before?.component !== after?.component ||
+      before?.time !== after?.time ||
+      before?.detail !== after?.detail
+    ) {
+      return { step: index + 1, baseline: before, candidate: after }
+    }
+  }
+  return null
 }
