@@ -1,4 +1,4 @@
-import { Simulation, compareScenarios, minimizeFaults, runScenario } from '@scalelab/engine'
+import { Simulation, compareRequest, compareScenarios, minimizeFaults, runScenario } from '@scalelab/engine'
 import type { Scenario } from '@scalelab/schema'
 import type { WorkerCommand, WorkerUpdate } from './protocol'
 
@@ -148,7 +148,16 @@ self.onmessage = (message: MessageEvent<WorkerCommand>) => {
       case 'compare':
         pause()
         publish()
-        send({ type: 'comparison', ...compareScenarios(command.baseline, command.candidate) })
+        send({
+          type: 'comparison',
+          ...compareScenarios(command.baseline, command.candidate, command.seedCount),
+        })
+        break
+      case 'compare-request':
+        send({
+          type: 'compared-request',
+          result: compareRequest(command.baseline, command.candidate, command.requestId, command.seed),
+        })
         break
       case 'incident-report': {
         const without = runScenario({ ...command.scenario, faults: [] })
@@ -172,7 +181,7 @@ self.onmessage = (message: MessageEvent<WorkerCommand>) => {
       case 'minimize':
         pause()
         publish()
-        send({ type: 'minimized', ...minimizeFaults(command.scenario, command.failure) })
+        send({ type: 'minimized', ...minimizeFaults(command.scenario, command.failure, 1, command.scope) })
         break
     }
   } catch (error) {

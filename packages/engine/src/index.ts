@@ -1,11 +1,7 @@
 export { Scheduler, randomUnit, stableId } from './scheduler'
 export { Simulation } from './simulation'
-export {
-  checkInvariants,
-  compareScenarios,
-  difference,
-  findings,
-  minimizeFaults,
-  runScenario,
-} from './analysis'
+export { checkInvariants, difference, findings, runScenario } from './analysis'
+export { compareRequest, compareScenarios } from './comparison'
+export { minimizeFaults, requestPath } from './fault-reduction'
+export type { FailureScope } from './fault-reduction'
 export type * from './model'

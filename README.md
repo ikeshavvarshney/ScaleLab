@@ -30,7 +30,9 @@ Open the URL printed by Vite and choose **Open workbench**. A fresh workspace st
 pnpm cli run ./e-commerce-flash-sale.json
 ```
 
-To investigate a failure, schedule an application outage and select its timestamp in **Failures** after a run. Use **Traces** to inspect one request or open **Incident report** to measure the impact of the schedule and replay a recorded change. The canvas loops after a completed run while the recorded telemetry stays fixed.
+In **Compare**, check **Compare five seeds** to see whether the change holds over several paired workloads. The component table shows rejection counts before and after scaling. Use **Compare request** to replay the same request on both architectures and inspect where their paths or outcomes diverge.
+
+To investigate an outage, select its timestamp in **Failures** or open **Incident report**. In **Traces**, choose a failed client request and select **Reduce this failure** to find a shorter schedule that preserves its failure location, request ID, and route. The canvas loops after a completed run while the recorded telemetry stays fixed.
 
 The examples library includes focused scenarios for client/server latency, crash recovery, asynchronous jobs, and replication lag. Three larger examples exercise multiple layers and scheduled changes in one run.
 

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
+import { budgetBoundaryScenario } from '../fixtures/event-budget'
 
 test('production worker runs, replays, traces, and compares architectures', async ({ page }) => {
   const failures: string[] = []
@@ -60,10 +61,46 @@ test('production worker runs, replays, traces, and compares architectures', asyn
   await page.getByLabel('Instances', { exact: true }).fill('3')
   await page.getByLabel('Instances', { exact: true }).press('Enter')
   await page.getByRole('button', { name: 'Compare', exact: true }).click()
+  await page.getByLabel('Compare five seeds').check()
   await page.getByRole('button', { name: 'Run comparison' }).click()
   await expect(page.getByRole('rowheader', { name: 'Successful throughput' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Paired seed results' }).getByRole('row')).toHaveCount(6)
+  await expect(page.getByRole('columnheader', { name: 'Rejections A → B' })).toBeVisible()
+  const requestId = await page
+    .getByRole('region', { name: 'Request comparison' })
+    .getByLabel('Request ID', { exact: true })
+    .inputValue()
+  await page.getByRole('button', { name: 'Compare request', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Baseline trace' })).toContainText(requestId)
+  await expect(page.getByRole('region', { name: 'Candidate trace' })).toContainText(requestId)
+  await page.getByRole('button', { name: 'Compare request at database' }).click()
+  await expect(page.getByRole('region', { name: 'Candidate trace' })).toContainText('database queue-full')
   if (process.env.SCALELAB_CAPTURE === '1') await page.screenshot({ path: 'docs/screenshots/comparison.png' })
   expect(failures).toEqual([])
+})
+
+test('reduces the observed client failure with its request and route selected', async ({ page }) => {
+  await page.goto('/#workbench')
+  await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
+  const scenario = budgetBoundaryScenario(4)
+  scenario.faults = [{ kind: 'down', target: 'app', atMs: 0 }]
+  await page.getByRole('button', { name: 'Scenario JSON', exact: true }).click()
+  await page.locator('.cm-content').fill(JSON.stringify(scenario))
+  await page.getByRole('button', { name: 'Apply JSON' }).click()
+  await page.getByRole('button', { name: 'Run', exact: true }).click()
+  await expect(page.getByText('Run complete', { exact: true })).toBeVisible()
+  await page.getByRole('tab', { name: 'Traces' }).click()
+  await page.getByRole('button', { name: 'traffic:1 offline' }).click()
+  await page.getByRole('button', { name: 'Reduce this failure' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Minimize failure scenario' })
+  await expect(dialog.getByLabel('Failure location')).toHaveValue('app')
+  await expect(dialog.getByLabel('Request ID (optional)')).toHaveValue('traffic:1')
+  await expect(dialog.getByLabel('Preserve observed route')).toBeChecked()
+  await dialog.getByRole('button', { name: 'Reduce schedule' }).click()
+  await expect(dialog.getByText('Matching failure trace').locator('..')).toContainText('link-traffic-app')
+  await dialog.getByRole('button', { name: 'Apply reduced schedule' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Faults (1)' })).toBeVisible()
 })
 
 test('stops playback, edits faults, and reduces the recorded scenario', async ({ page }) => {
@@ -83,8 +120,12 @@ test('stops playback, edits faults, and reduces the recorded scenario', async ({
   await expect(page.getByRole('button', { name: 'Faults (1)' })).toBeVisible()
   await page.getByRole('button', { name: 'Simulation settings' }).click()
   await page.getByRole('button', { name: 'Minimize failure scenario' }).click()
+  await page.getByLabel('Failure location').selectOption('checkout-a')
   await page.getByRole('button', { name: 'Reduce schedule' }).click()
   await expect(page.getByRole('button', { name: 'Export reduced scenario' })).toBeVisible()
+  await expect(page.getByText('Matching failure trace', { exact: true }).locator('..')).toContainText(
+    'checkout-a offline',
+  )
   await page.getByRole('button', { name: 'Close dialog' }).click()
   await page.getByRole('button', { name: 'Saved projects' }).click()
   await page.getByRole('button', { name: 'Save project copy' }).click()

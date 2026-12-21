@@ -1,7 +1,12 @@
 import { limits, parseScenario } from '@scalelab/schema'
-import type { ArchitectureNode, Fault, Link, Scenario } from '@scalelab/schema'
-import { randomUnit, Scheduler, stableId } from './scheduler'
+import type { Fault, Scenario } from '@scalelab/schema'
+import { randomUnit, Scheduler } from './scheduler'
 import { Ring } from './ring'
+import { LatencyHistogram } from './latency'
+import { linkState, nodeState } from './topology-state'
+import type { LinkState, NodeState } from './topology-state'
+import { TraceHistory } from './trace-history'
+import type { TraceMatch } from './trace-history'
 import type {
   Checkpoint,
   ComponentMetrics,
@@ -44,55 +49,6 @@ interface Job {
   bytes: number
 }
 
-interface NodeState {
-  spec: ArchitectureNode
-  hash: number
-  offline: boolean
-  epoch: number
-  instances: number
-  active: Set<string>
-  queue: Set<string>
-  utilizationMs: number
-  lastChanged: number
-  peakQueue: number
-  received: number
-  finished: number
-  rejected: number
-  cursor: number
-  nextStart: number
-  wakeAt?: number
-  warmUntil?: number[]
-  entries: Map<number, number>
-  hits: number
-  misses: number
-  ordinal: number
-  carry: number
-  rate: number
-  tokens: number
-  tokensAt: number
-  scaleAt: number
-  windowAt: number
-  windowUtilization: number
-  jobs: Set<string>
-  versions: Map<number, number>
-  replication: Map<number, { version: number; issued: number }>
-  replicaReads: number
-  staleReads: number
-}
-
-interface LinkState {
-  spec: Link
-  hash: number
-  latencyMs: number
-  loss: number
-  partitioned: boolean
-  epoch: number
-  inFlight: number
-  transferred: number
-  dropped: number
-  nextTransmission: number
-}
-
 const trafficTick = 10
 const priorities = {
   fault: 0,
@@ -129,11 +85,11 @@ export class Simulation {
   private readonly pending = new Map<string, Request>()
   private readonly jobs = new Map<string, Job>()
   private readonly transit = new Map<string, LinkState>()
-  private readonly retained = new Map<string, Trace>()
+  private readonly traces: TraceHistory
   private readonly history = new Ring<TimelineEvent>(limits.history)
   private readonly failureHistory = new Ring<TimelineEvent>(300)
   private readonly faultHistory = new Ring<TimelineEvent>(limits.faults + 100)
-  private readonly latencies: Uint32Array
+  private readonly latencies: LatencyHistogram
   private readonly failures = failureCounts()
   private readonly keyRevisions = new Map<number, number>()
   private arrived = 0
@@ -142,50 +98,16 @@ export class Simulation {
   private jobsAccepted = 0
   private jobsCompleted = 0
   private jobsFailed = 0
-  private latencyTotal = 0
-  private latencyRevision = -1
-  private percentiles = [0, 0, 0]
   private clock = 0
   private eventCount = 0
   private status: EngineView['state'] = 'running'
 
-  constructor(input: unknown) {
+  constructor(input: unknown, matchTrace?: TraceMatch) {
     this.scenario = parseScenario(input)
-    this.latencies = new Uint32Array(Math.min(60_000, this.scenario.durationMs) + 1)
+    this.traces = new TraceHistory(matchTrace)
+    this.latencies = new LatencyHistogram(Math.min(60_000, this.scenario.durationMs))
     for (const spec of this.scenario.nodes) {
-      const state: NodeState = {
-        spec,
-        hash: stableId(spec.id),
-        offline: false,
-        epoch: 0,
-        instances: spec.type === 'app' ? spec.instances : 1,
-        active: new Set(),
-        queue: new Set(),
-        utilizationMs: 0,
-        lastChanged: 0,
-        peakQueue: 0,
-        received: 0,
-        finished: 0,
-        rejected: 0,
-        cursor: 0,
-        nextStart: 0,
-        entries: new Map(),
-        hits: 0,
-        misses: 0,
-        ordinal: 0,
-        carry: 0,
-        rate: spec.type === 'traffic' ? spec.rate : 0,
-        tokens: spec.type === 'gateway' ? spec.burst * 1_000 : 0,
-        tokensAt: 0,
-        scaleAt: 0,
-        windowAt: 0,
-        windowUtilization: 0,
-        jobs: new Set(),
-        versions: new Map(),
-        replication: new Map(),
-        replicaReads: 0,
-        staleReads: 0,
-      }
+      const state = nodeState(spec)
       this.nodes.set(spec.id, state)
       if (spec.type === 'traffic') this.schedule(0, { type: 'arrival', node: spec.id })
       if (spec.type === 'cache' || spec.type === 'cdn') this.caches.push(state)
@@ -199,18 +121,7 @@ export class Simulation {
       }
     }
     for (const spec of this.scenario.edges) {
-      const link: LinkState = {
-        spec,
-        hash: stableId(spec.id),
-        partitioned: false,
-        epoch: 0,
-        latencyMs: spec.latencyMs,
-        loss: spec.loss,
-        inFlight: 0,
-        transferred: 0,
-        dropped: 0,
-        nextTransmission: 0,
-      }
+      const link = linkState(spec)
       this.edges.set(spec.id, link)
       const list = this.downstream.get(spec.source) ?? []
       list.push(link)
@@ -308,8 +219,12 @@ export class Simulation {
   }
 
   trace(id: string): Trace | undefined {
-    const trace = this.pending.get(id)?.trace ?? this.jobs.get(id)?.trace ?? this.retained.get(id)
+    const trace = this.pending.get(id)?.trace ?? this.jobs.get(id)?.trace ?? this.traces.get(id)
     return trace && structuredClone(trace)
+  }
+
+  matchingRequests() {
+    return this.traces.match()
   }
 
   canvasSnapshot(): Pick<EngineView, 'time' | 'components' | 'links'> {
@@ -330,21 +245,6 @@ export class Simulation {
 
   snapshot(includeTimeline = true): EngineView {
     const metrics = this.metrics()
-    const traces: EngineView['traces'] = []
-    if (includeTimeline) {
-      for (const trace of this.retained.values()) {
-        const { id, kind, key, started, finished, outcome, parent } = trace
-        traces.push({ id, kind, key, started, finished, outcome, parent })
-      }
-      for (const pending of [this.pending.values(), this.jobs.values()]) {
-        let count = 0
-        for (const request of pending) {
-          if (count++ >= 50) break
-          const { id, kind, key, started, outcome, parent } = request.trace
-          traces.push({ id, kind, key, started, outcome, parent })
-        }
-      }
-    }
     const { time, components, links } = this.canvasSnapshot()
     return {
       time,
@@ -359,7 +259,7 @@ export class Simulation {
             (a, b) => a.time - b.time,
           )
         : [],
-      traces,
+      traces: includeTimeline ? this.traces.summaries(this.pending.values(), this.jobs.values()) : [],
     }
   }
 
@@ -640,7 +540,7 @@ export class Simulation {
     job.trace.outcome = outcome
     job.trace.finished = this.clock
     this.record(outcome === 'success' ? 'completed' : 'failed', component, job, `Background job · ${outcome}`)
-    this.retainTrace(job.trace)
+    this.traces.add(job.trace)
   }
 
   private forward(request: Request, node: NodeState) {
@@ -961,9 +861,7 @@ export class Simulation {
     trace.finished = this.clock
     if (outcome === 'success') {
       this.succeeded++
-      const duration = this.clock - trace.started
-      this.latencies[duration]++
-      this.latencyTotal += duration
+      this.latencies.record(this.clock - trace.started)
       if (dataAccess) {
         if (trace.kind === 'read') this.fillCaches(request)
         else this.invalidateKey(trace.key)
@@ -973,12 +871,7 @@ export class Simulation {
       this.failures[outcome]++
     }
     this.record(outcome === 'success' ? 'completed' : 'failed', component, request, outcome)
-    this.retainTrace(trace)
-  }
-
-  private retainTrace(trace: Trace) {
-    this.retained.set(trace.id, trace)
-    if (this.retained.size > limits.traces) this.retained.delete(this.retained.keys().next().value!)
+    this.traces.add(trace)
   }
 
   private fillCaches(request: Request) {
@@ -1126,17 +1019,6 @@ export class Simulation {
   }
 
   private metrics(): Metrics {
-    if (this.latencyRevision !== this.succeeded) {
-      this.latencyRevision = this.succeeded
-      const ranks = [0.5, 0.95, 0.99].map((percent) => Math.ceil(percent * this.succeeded))
-      this.percentiles = [0, 0, 0]
-      let total = 0
-      let rank = 0
-      for (let i = 0; rank < ranks.length && i < this.latencies.length; i++) {
-        total += this.latencies[i]
-        while (rank < ranks.length && total >= ranks[rank]) this.percentiles[rank++] = i
-      }
-    }
     const resolved = this.succeeded + this.failed
     let hits = 0
     let misses = 0
@@ -1167,10 +1049,7 @@ export class Simulation {
       errorRate: resolved ? this.failed / resolved : 0,
       incomingRps: this.clock ? (this.arrived * 1_000) / this.clock : 0,
       throughput: this.clock ? (this.succeeded * 1_000) / this.clock : 0,
-      averageMs: this.succeeded ? this.latencyTotal / this.succeeded : 0,
-      p50Ms: this.percentiles[0],
-      p95Ms: this.percentiles[1],
-      p99Ms: this.percentiles[2],
+      ...this.latencies.metrics(this.succeeded),
       cacheHitRatio: hits + misses ? hits / (hits + misses) : 0,
       jobsAccepted: this.jobsAccepted,
       jobsCompleted: this.jobsCompleted,

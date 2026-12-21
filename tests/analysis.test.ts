@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest'
+import { compareRequest, compareScenarios, minimizeFaults, runScenario, Simulation } from '@scalelab/engine'
+import type { ArchitectureNode, Scenario } from '@scalelab/schema'
+import { component, example, link } from '@scalelab/scenarios'
+
+function outages(count: number): Scenario {
+  const nodes: ArchitectureNode[] = []
+  const edges: Scenario['edges'] = []
+  const faults: Scenario['faults'] = []
+  for (let index = 0; index < count; index++) {
+    const source = `source-${index}`
+    const target = `server-${index}`
+    nodes.push(
+      { ...component('traffic', source), type: 'traffic', rate: 100, timeoutMs: 20 },
+      { ...component('app', target), type: 'app', serviceMs: 1 },
+    )
+    edges.push({ ...link(source, target), latencyMs: 0, jitterMs: 0 })
+    faults.push({ kind: 'down', target, atMs: 0 })
+  }
+  return { ...example(1), durationMs: 10, nodes, edges, faults }
+}
+
+describe('paired comparison', () => {
+  it('pairs five seeds, wraps at the uint32 boundary, and uses the original workload on both sides', () => {
+    const baseline = { ...example(1), seed: 0xfffffffe }
+    baseline.edges[0].loss = 0.2
+    const candidate = { ...baseline, seed: 90, durationMs: 10 }
+    const result = compareScenarios(baseline, candidate, 5)
+    expect(result.seeds.map(({ seed }) => seed)).toEqual([0xfffffffe, 0xffffffff, 0, 1, 2])
+    for (const pair of result.seeds) {
+      expect(pair.baseline).toEqual(pair.variant)
+      expect(pair.baseline.failed).toBe(runScenario({ ...baseline, seed: pair.seed }).metrics.failed)
+    }
+    expect(() => compareScenarios(baseline, candidate, 6)).toThrow(/one and five/)
+    expect(compareScenarios({ ...baseline, eventBudget: 1 }, candidate, 2).seeds).toMatchObject([
+      { baseline: { state: 'budget' }, variant: { state: 'budget' } },
+      { baseline: { state: 'budget' }, variant: { state: 'budget' } },
+    ])
+  })
+
+  it('replays the same early request after it has left the retained trace window', () => {
+    const baseline = example()
+    const candidate = {
+      ...baseline,
+      nodes: baseline.nodes.map((node) => (node.type === 'app' ? { ...node, instances: 2 } : node)),
+    }
+    const comparison = compareScenarios(baseline, candidate)
+    const requestId = comparison.exampleRequest!
+    const playback = new Simulation(baseline)
+    playback.advance()
+    expect(playback.trace(requestId)).toBeUndefined()
+    const paired = compareRequest(baseline, candidate, requestId)
+    expect(paired.baseline.trace).toMatchObject({ id: requestId, outcome: 'queue-full' })
+    expect(paired.variant.trace).toMatchObject({
+      id: requestId,
+      started: paired.baseline.trace?.started,
+      key: paired.baseline.trace?.key,
+    })
+    expect(paired.variant.trace?.outcome).toBe('success')
+    expect(() => compareRequest(baseline, candidate, 'unknown:1')).toThrow(/client request ID/)
+    expect(compareRequest(baseline, candidate, 'traffic:999999').baseline.trace).toBeUndefined()
+  })
+})
+
+describe('scoped fault reduction', () => {
+  it('preserves the selected request and terminal location instead of another offline failure', () => {
+    const scenario = outages(2)
+    const result = minimizeFaults(scenario, 'offline', 1, {
+      target: 'server-0',
+      requestId: 'source-0:1',
+      path: ['link-source-0-server-0'],
+    })
+    expect(result.scenario.faults).toEqual([scenario.faults[0]])
+    expect(result).toMatchObject({
+      localMinimum: true,
+      limitReached: false,
+      witness: { id: 'source-0:1', outcome: 'offline' },
+    })
+    expect(result.witness.events.at(-1)).toMatchObject({ component: 'server-0', stage: 'failed' })
+    expect(() =>
+      minimizeFaults(scenario, 'offline', 1, { target: 'server-0', requestId: 'source-1:1' }),
+    ).toThrow(/does not reproduce/)
+    expect(() =>
+      minimizeFaults(scenario, 'offline', 1, { target: 'server-0', path: ['link-source-1-server-1'] }),
+    ).toThrow(/does not reproduce/)
+  })
+
+  it('reports the attempt limit without claiming it found a local minimum', () => {
+    const scenario = outages(24)
+    const result = minimizeFaults(scenario, 'offline', 24)
+    expect(result).toMatchObject({ attempts: 32, limitReached: true, localMinimum: false })
+    expect(result.scenario.faults).toEqual(scenario.faults)
+  })
+})

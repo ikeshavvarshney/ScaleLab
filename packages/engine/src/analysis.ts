@@ -1,7 +1,6 @@
-import { parseScenario } from '@scalelab/schema'
 import type { Scenario } from '@scalelab/schema'
 import { Simulation } from './simulation'
-import type { EngineView, Failure } from './model'
+import type { EngineView } from './model'
 
 export function runScenario(input: unknown): EngineView {
   const simulation = new Simulation(input)
@@ -47,64 +46,7 @@ export function findings(view: EngineView) {
     .sort((a, b) => Number(b.severity === 'critical') - Number(a.severity === 'critical'))
 }
 
-export function compareScenarios(reference: Scenario, candidate: Scenario) {
-  const traffic = reference.nodes.filter((node) => node.type === 'traffic')
-  const referenceIds = new Set(traffic.map((node) => node.id))
-  const candidateIds = new Set(
-    candidate.nodes.filter((node) => node.type === 'traffic').map((node) => node.id),
-  )
-  if (referenceIds.size !== candidateIds.size || [...referenceIds].some((id) => !candidateIds.has(id))) {
-    throw new Error('Both architectures need the same traffic generator IDs')
-  }
-  const shared = parseScenario({
-    ...candidate,
-    seed: reference.seed,
-    durationMs: reference.durationMs,
-    eventBudget: reference.eventBudget,
-    faults: reference.faults,
-    nodes: [...traffic, ...candidate.nodes.filter((node) => node.type !== 'traffic')],
-  })
-  const baseline = runScenario(reference)
-  const variant = runScenario(shared)
-  return { baseline, variant }
-}
-
 export function difference(baseline: number, variant: number) {
   const absolute = variant - baseline
   return { absolute, percentage: baseline ? (100 * absolute) / baseline : absolute === 0 ? 0 : null }
-}
-
-export function minimizeFaults(scenario: Scenario, failure: Failure, minimum = 1) {
-  if (!Number.isSafeInteger(minimum) || minimum < 1)
-    throw new Error('Minimum failures must be a positive integer')
-  let attempts = 0
-  const preserves = (candidate: Scenario) => {
-    attempts++
-    const result = runScenario(candidate)
-    return result.state === 'finished' && result.metrics.failures[failure] >= minimum
-  }
-  if (!preserves(scenario))
-    throw new Error('The original run does not reproduce the requested failure condition')
-  let reduced = scenario
-  let granularity = 2
-  const attemptLimit = 32
-  while (attempts < attemptLimit && reduced.faults.length) {
-    const width = Math.ceil(reduced.faults.length / granularity)
-    let shrunk = false
-    for (let start = 0; attempts < attemptLimit && start < reduced.faults.length; start += width) {
-      const candidate = {
-        ...reduced,
-        faults: reduced.faults.filter((_, index) => index < start || index >= start + width),
-      }
-      if (!preserves(candidate)) continue
-      reduced = candidate
-      granularity = 2
-      shrunk = true
-      break
-    }
-    if (shrunk) continue
-    if (width === 1) break
-    granularity *= 2
-  }
-  return { scenario: reduced, attempts, localMinimum: attempts < attemptLimit || reduced.faults.length === 0 }
 }

@@ -1264,6 +1264,23 @@ h3 {
   max-height: 48vh;
   overflow: auto;
 }
+.check-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.paired-traces {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 12px;
+}
+.paired-traces section {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.evidence-events {
+  padding-inline-start: 22px;
+}
 .delta-detail {
   display: block;
   margin-top: 3px;

@@ -76,6 +76,7 @@ interface ObservationProps {
   view?: EngineView
   trace?: Trace
   getTrace: (id: string) => void
+  reduceTrace?: (trace: Trace) => void
   seek: (time: number) => void
   highlight: (ids: string[], kind?: GraphHighlight['kind']) => void
   openIncident?: () => void
@@ -90,6 +91,7 @@ export const Observability = memo(function Observability({
   view,
   trace,
   getTrace,
+  reduceTrace,
   seek,
   highlight,
   openIncident,
@@ -297,6 +299,12 @@ export const Observability = memo(function Observability({
                   >
                     Highlight path
                   </Button>
+                  {reduceTrace &&
+                    !trace.parent &&
+                    trace.outcome !== 'success' &&
+                    trace.outcome !== 'pending' && (
+                      <Button onClick={() => reduceTrace(trace)}>Reduce this failure</Button>
+                    )}
                 </div>
                 <ol>
                   {trace.events.map((event, index) => (

@@ -34,17 +34,21 @@ import {
 import { AnimatePresence, motion } from 'motion/react'
 import { importScenario, limits, parseScenario } from '@scalelab/schema'
 import type { ArchitectureNode, Fault, Scenario } from '@scalelab/schema'
-import type { Checkpoint, EngineView, Failure, Trace } from '@scalelab/engine'
+import type { Checkpoint, EngineView, Trace } from '@scalelab/engine'
+import { requestPath } from '@scalelab/engine'
 import { addCatalogCache, component, example, exampleNames, link } from '@scalelab/scenarios'
 import { AnimatedNumber } from './animated-number'
 import { Canvas, componentDragPrefix, componentDragType, componentLibrary } from './canvas'
 import type { GraphHighlight } from './canvas'
-import { CompareDialog, FaultDialog, RegressionRules, failureOptions } from './dialogs'
+import { FaultDialog, RegressionRules } from './dialogs'
+import { CompareDialog } from './compare-dialog'
+import { ReductionDialog } from './reduction-dialog'
+import type { ReductionFilter } from './reduction-dialog'
+import { useAnalysis } from './use-analysis'
 import { Inspector, NumberField } from './inspector'
 import { IncidentDialog } from './incident-dialog'
 import { MetricsBar, Observability } from './observability'
-import type { Sample } from './charts'
-import type { CanvasFrame, IncidentReport, WorkerCommand, WorkerUpdate } from '../simulation/protocol'
+import { usePlayback } from './use-playback'
 import { projects, useEditor } from './store'
 import type { SavedProject } from './store'
 import { readTheme } from '../theme'
@@ -52,19 +56,8 @@ import { Button, IconButton, Modal, downloadJson, seconds } from './ui'
 
 type Pane = 'components' | 'examples' | 'projects'
 type Dialog = 'faults' | 'json' | 'compare' | 'settings' | 'help' | 'minimize' | 'incident'
-const noTraffic = new Map<string, number>()
 const emptyMetrics: EngineView['components'] = []
 const JsonDialog = lazy(() => import('./json-dialog'))
-
-function linkActivity(frame: CanvasFrame, previous?: CanvasFrame | null) {
-  const earlier = new Map(previous?.links.map((link) => [link.id, link.transferred]))
-  const activity = new Map<string, number>()
-  for (const link of frame.links) {
-    const count = Math.max(link.active, link.transferred - (earlier.get(link.id) ?? 0))
-    if (!link.partitioned && count > 0) activity.set(link.id, count)
-  }
-  return activity
-}
 
 function simulationSignature(scenario: Scenario) {
   return JSON.stringify({
@@ -88,39 +81,31 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
   const [fitKey, setFitKey] = useState(0)
   const [dialog, setDialog] = useState<Dialog>()
   const [faultKind, setFaultKind] = useState<Fault['kind']>()
-  const [view, setView] = useState<EngineView>()
-  const [trace, setTrace] = useState<Trace>()
-  const [samples, setSamples] = useState<Sample[]>([])
-  const [playing, setPlaying] = useState(false)
-  const [stopped, setStopped] = useState(false)
-  const [activeLinks, setActiveLinks] = useState(noTraffic)
-  const [canvasLoop, setCanvasLoop] = useState<{
-    frame: CanvasFrame
-    playing: boolean
-    traffic: ReadonlyMap<string, number>
-  }>()
-  const [speed, setSpeed] = useState(2)
   const [status, setStatus] = useState('Loading draft')
   const [ready, setReady] = useState(false)
   const [saved, setSaved] = useState<SavedProject[]>([])
   const [notice, setNotice] = useState('')
   const [baseline, setBaseline] = useState<Scenario>()
-  const [comparison, setComparison] = useState<{ baseline: EngineView; variant: EngineView }>()
-  const [incidentReport, setIncidentReport] = useState<IncidentReport>()
-  const [failure, setFailure] = useState<Failure>('offline')
-  const [minimized, setMinimized] = useState<{
-    scenario: Scenario
-    attempts: number
-    localMinimum: boolean
-  }>()
-  const [busy, setBusy] = useState(false)
-  const [analysisError, setAnalysisError] = useState('')
-  const worker = useRef<Worker>(null)
-  const analysisWorker = useRef<Worker>(null)
-  const checkpoint = useRef<Checkpoint>(null)
+  const [reductionFilter, setReductionFilter] = useState<ReductionFilter>({
+    failure: 'offline',
+    target: '',
+    requestId: '',
+  })
+  const {
+    comparison,
+    pairedTrace,
+    incidentReport,
+    minimized,
+    busy,
+    error: analysisError,
+    setError: setAnalysisError,
+    run: analyze,
+    cancel: cancelAnalysis,
+    clearResults,
+    clearComparison,
+    clearReduction: setMinimized,
+  } = useAnalysis()
   const loadedSignature = useRef<string>(null)
-  const previousView = useRef<EngineView>(null)
-  const previousLoop = useRef<CanvasFrame>(null)
   const [bookmark, setBookmark] = useState<Checkpoint>()
   const file = useRef<HTMLInputElement>(null)
   const idCounter = useRef(0)
@@ -132,70 +117,24 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
       return { data: undefined, error: error instanceof Error ? error.message : String(error) }
     }
   }, [scenario])
-  const send = useCallback((command: WorkerCommand) => worker.current?.postMessage(command), [])
-  const requestTrace = useCallback((id: string) => send({ type: 'trace', id }), [send])
-  const seek = useCallback((time: number) => send({ type: 'seek', time }), [send])
+  const {
+    view,
+    trace,
+    samples,
+    playing,
+    stopped,
+    activeLinks,
+    canvasLoop,
+    speed,
+    setSpeed,
+    checkpoint,
+    send,
+    requestTrace,
+    seek,
+    clearRecording,
+    setTrace,
+  } = usePlayback(setNotice)
   const openIncident = useCallback(() => setDialog('incident'), [])
-
-  useEffect(() => {
-    const instance = new Worker(new URL('../simulation/simulation.worker.ts', import.meta.url), {
-      type: 'module',
-    })
-    worker.current = instance
-    instance.onmessage = ({ data }: MessageEvent<WorkerUpdate>) => {
-      switch (data.type) {
-        case 'view':
-          setActiveLinks(data.playing ? linkActivity(data.view, previousView.current) : noTraffic)
-          previousView.current = data.view
-          checkpoint.current = data.checkpoint
-          setView(data.view)
-          setPlaying(data.playing)
-          setStopped(data.stopped)
-          setSamples((previous) => {
-            if (!data.view.time) return []
-            const retained = previous.filter((sample) => sample.time < data.view.time)
-            return [...retained.slice(-119), { time: data.view.time, metrics: data.view.metrics }]
-          })
-          break
-        case 'canvas-frame':
-          setCanvasLoop(
-            data.frame
-              ? {
-                  frame: data.frame,
-                  playing: data.playing,
-                  traffic: data.playing
-                    ? linkActivity(data.frame, data.restarted ? null : previousLoop.current)
-                    : noTraffic,
-                }
-              : undefined,
-          )
-          previousLoop.current = data.frame ?? null
-          break
-        case 'trace':
-          setTrace(data.trace)
-          if (!data.trace) setNotice('Request is outside the retained trace window or does not exist.')
-          break
-        case 'comparison':
-        case 'incident-reported':
-        case 'minimized':
-          break
-        case 'error':
-          setNotice(data.message)
-          setBusy(false)
-          break
-      }
-    }
-    instance.onerror = () => {
-      setNotice('Simulation worker failed. Reload the workspace to retry.')
-      setPlaying(false)
-      setCanvasLoop(undefined)
-      setBusy(false)
-    }
-    return () => {
-      instance.terminate()
-      analysisWorker.current?.terminate()
-    }
-  }, [])
 
   useEffect(() => {
     if (draftStorage.current !== null) {
@@ -240,19 +179,17 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
     } else {
       loadedSignature.current = null
       send({ type: 'pause' })
-      setView(undefined)
-      setSamples([])
+      clearRecording()
     }
     setTrace(undefined)
     setHighlighted(undefined)
     setBookmark(undefined)
-    setComparison(undefined)
-    setIncidentReport(undefined)
-  }, [validation, send])
+    clearResults()
+  }, [validation, send, clearResults, clearRecording, setTrace])
 
   useEffect(() => {
     setMinimized(undefined)
-  }, [scenario])
+  }, [scenario, setMinimized])
 
   useEffect(() => {
     if (!ready || !storage.current) return
@@ -274,9 +211,6 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
     return () => clearTimeout(timer)
   }, [ready, validation])
 
-  useEffect(() => {
-    send({ type: 'speed', value: speed })
-  }, [speed, send])
   useEffect(() => {
     document.documentElement.dataset.theme = theme
     try {
@@ -419,54 +353,22 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
     setDialog('faults')
   }
   const close = () => {
-    analysisWorker.current?.terminate()
-    analysisWorker.current = null
-    setBusy(false)
-    setAnalysisError('')
+    cancelAnalysis()
     setDialog(undefined)
   }
-  const analyze = (command: Extract<WorkerCommand, { type: 'compare' | 'minimize' | 'incident-report' }>) => {
-    analysisWorker.current?.terminate()
-    if (command.type === 'compare') setComparison(undefined)
-    if (command.type === 'incident-report') setIncidentReport(undefined)
-    setBusy(true)
-    setAnalysisError('')
-    const instance = new Worker(new URL('../simulation/simulation.worker.ts', import.meta.url), {
-      type: 'module',
+  const reduceTrace = (request: Trace) => {
+    if (request.outcome === 'success' || request.outcome === 'pending' || request.parent) return
+    const component = request.events.at(-1)?.component
+    const target = [...scenario.nodes, ...scenario.edges].find(({ id }) => id === component)?.id ?? ''
+    setReductionFilter({
+      failure: request.outcome,
+      target,
+      requestId: request.id,
+      path: requestPath(request),
+      keepPath: true,
     })
-    analysisWorker.current = instance
-    const done = () => {
-      instance.terminate()
-      analysisWorker.current = null
-      setBusy(false)
-    }
-    instance.onmessage = ({ data }: MessageEvent<WorkerUpdate>) => {
-      switch (data.type) {
-        case 'comparison':
-          setComparison(data)
-          done()
-          break
-        case 'incident-reported':
-          setIncidentReport(data.report)
-          done()
-          break
-        case 'minimized':
-          setMinimized(data)
-          done()
-          break
-        case 'error':
-          setAnalysisError(data.message)
-          done()
-          break
-        default:
-          break
-      }
-    }
-    instance.onerror = () => {
-      setAnalysisError('The analysis worker failed. Try the run again.')
-      done()
-    }
-    instance.postMessage(command)
+    setMinimized(undefined)
+    setDialog('minimize')
   }
   const highlight = useCallback((ids: string[], kind: GraphHighlight['kind'] = 'context') => {
     setHighlighted({ ids: new Set(ids), kind })
@@ -743,6 +645,7 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
           view={validation.data ? view : undefined}
           trace={trace}
           getTrace={requestTrace}
+          reduceTrace={scenario.faults.length ? reduceTrace : undefined}
           seek={seek}
           highlight={highlight}
           openIncident={validation.data && scenario.faults.length ? openIncident : undefined}
@@ -1022,6 +925,7 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
         <CompareDialog
           baseline={baseline}
           result={comparison}
+          pairedTrace={pairedTrace}
           busy={busy}
           error={analysisError}
           close={close}
@@ -1031,16 +935,21 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
               return
             }
             setBaseline(validation.data)
-            setComparison(undefined)
+            clearComparison()
             close()
             setNotice('Baseline pinned. Edit the architecture and open Compare again.')
           }}
-          run={() => {
+          run={(seedCount) => {
             if (!baseline || !validation.data) {
               setAnalysisError(validation.error)
               return
             }
-            analyze({ type: 'compare', baseline, candidate: validation.data })
+            analyze({ type: 'compare', baseline, candidate: validation.data, seedCount })
+          }}
+          inspect={(requestId, seed) => {
+            if (baseline && validation.data) {
+              analyze({ type: 'compare-request', baseline, candidate: validation.data, requestId, seed })
+            }
           }}
         />
       )}
@@ -1097,58 +1006,37 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
         </Modal>
       )}
       {dialog === 'minimize' && (
-        <Modal title="Minimize failure scenario" onClose={close}>
-          <p className="dialog-copy">
-            Reduce the fault schedule while preserving at least one occurrence of the selected failure under
-            the same seed and workload.
-          </p>
-          <label className="field">
-            <span>Failure condition</span>
-            <select
-              value={failure}
-              onChange={(event) => {
-                setFailure(event.target.value as Failure)
-                setMinimized(undefined)
-              }}
-            >
-              {failureOptions.map((option) => (
-                <option key={option}>{option}</option>
-              ))}
-            </select>
-          </label>
-          <div className="dialog-actions">
-            <Button
-              className="primary"
-              disabled={!validation.data || busy}
-              onClick={() => {
-                if (validation.data) {
-                  setMinimized(undefined)
-                  analyze({ type: 'minimize', scenario: validation.data, failure })
-                }
-              }}
-            >
-              {busy ? 'Reducing…' : 'Reduce schedule'}
-            </Button>
-          </div>
-          {analysisError && (
-            <p className="field-error" role="alert">
-              {analysisError}
-            </p>
-          )}
-          {minimized && (
-            <>
-              <p className="dialog-copy">
-                {minimized.scenario.faults.length} faults retained after {minimized.attempts} runs.
-                {minimized.localMinimum
-                  ? ' Removing any single remaining fault breaks the selected condition.'
-                  : ' Reached the search limit.'}
-              </p>
-              <Button onClick={() => downloadJson(minimized.scenario, 'reduced-scenario.json')}>
-                Export reduced scenario
-              </Button>
-            </>
-          )}
-        </Modal>
+        <ReductionDialog
+          scenario={scenario}
+          filter={reductionFilter}
+          result={minimized}
+          busy={busy}
+          error={analysisError}
+          change={(filter) => {
+            setReductionFilter(filter)
+            setMinimized(undefined)
+            setAnalysisError('')
+          }}
+          run={() => {
+            if (!validation.data) {
+              setAnalysisError(validation.error)
+              return
+            }
+            const { failure, target, requestId, keepPath, path } = reductionFilter
+            analyze({
+              type: 'minimize',
+              scenario: validation.data,
+              failure,
+              scope: { target, requestId: requestId.trim(), path: keepPath ? path : undefined },
+            })
+          }}
+          apply={(reduced) => {
+            edit((current) => ({ ...current, faults: reduced.faults }))
+            close()
+            setNotice('Reduced schedule applied. Run the simulation to replay it.')
+          }}
+          close={close}
+        />
       )}
       {dialog === 'help' && (
         <Modal title="ScaleLab workspace" onClose={close}>

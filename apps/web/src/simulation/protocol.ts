@@ -1,4 +1,14 @@
-import type { Checkpoint, EngineView, Failure, TimelineEvent, Trace } from '@scalelab/engine'
+import type {
+  Checkpoint,
+  EngineView,
+  Failure,
+  FailureScope,
+  TimelineEvent,
+  Trace,
+  compareRequest,
+  compareScenarios,
+  minimizeFaults,
+} from '@scalelab/engine'
 import type { Scenario } from '@scalelab/schema'
 
 type RunSummary = Pick<EngineView, 'time' | 'state' | 'metrics'>
@@ -10,6 +20,16 @@ export interface IncidentReport {
   changes: TimelineEvent[]
 }
 
+export type Comparison = ReturnType<typeof compareScenarios>
+export type PairedTrace = ReturnType<typeof compareRequest>
+export type Reduction = ReturnType<typeof minimizeFaults>
+
+export type AnalysisCommand =
+  | { type: 'compare'; baseline: Scenario; candidate: Scenario; seedCount: number }
+  | { type: 'compare-request'; baseline: Scenario; candidate: Scenario; requestId: string; seed: number }
+  | { type: 'incident-report'; scenario: Scenario }
+  | { type: 'minimize'; scenario: Scenario; failure: Failure; scope: FailureScope }
+
 export type WorkerCommand =
   | { type: 'load'; scenario: Scenario }
   | { type: 'play' | 'pause' | 'step' | 'stop' | 'reset' }
@@ -18,15 +38,14 @@ export type WorkerCommand =
   | { type: 'seek'; time: number }
   | { type: 'restore'; checkpoint: Checkpoint }
   | { type: 'trace'; id: string }
-  | { type: 'compare'; baseline: Scenario; candidate: Scenario }
-  | { type: 'incident-report'; scenario: Scenario }
-  | { type: 'minimize'; scenario: Scenario; failure: Failure }
+  | AnalysisCommand
 
 export type WorkerUpdate =
   | { type: 'view'; view: EngineView; playing: boolean; stopped: boolean; checkpoint: Checkpoint }
   | { type: 'canvas-frame'; frame?: CanvasFrame; playing: boolean; restarted: boolean }
   | { type: 'trace'; trace?: Trace }
-  | { type: 'comparison'; baseline: EngineView; variant: EngineView }
+  | ({ type: 'comparison' } & Comparison)
+  | { type: 'compared-request'; result: PairedTrace }
   | { type: 'incident-reported'; report: IncidentReport }
-  | { type: 'minimized'; scenario: Scenario; attempts: number; localMinimum: boolean }
+  | ({ type: 'minimized' } & Reduction)
   | { type: 'error'; message: string }
