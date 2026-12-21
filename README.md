@@ -29,6 +29,8 @@ Open the URL printed by Vite and choose **Open workbench**. A fresh workspace st
 
 The examples library includes focused scenarios for client/server latency, crash recovery, asynchronous jobs, and replication lag. Three larger examples exercise multiple layers and scheduled changes in one run.
 
+The **Build** palette includes 14 component types. Use CDN edge caches to test cache limits, object storage to model payload-dependent latency, serverless functions to see cold starts, payload compressors to change downstream serialization, and traffic shapers to pace a burst.
+
 | Example                   | Components / links | What to investigate                                                             |
 | ------------------------- | -----------------: | ------------------------------------------------------------------------------- |
 | Multi-region API failover |            17 / 20 | Health-aware routing, two regional caches, partition recovery, and stale reads  |

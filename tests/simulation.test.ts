@@ -53,6 +53,67 @@ function detail(scenario: Scenario) {
   return engine
 }
 
+describe('specialized infrastructure components', () => {
+  const source = { ...traffic(100), payloadBytes: 1000 }
+
+  it('serves eligible reads at the CDN and forwards oversized payloads', () => {
+    const cdn = { ...component('cdn', 'edge'), lookupMs: 1, maxObjectBytes: 1000 }
+    const edges = [makeLink('t', 'edge'), makeLink('edge', 'origin')]
+    const cached = detail(minimal([source, cdn, app('origin', 2)], edges, 40))
+    expect(cached.snapshot().components.find((item) => item.id === 'edge')).toMatchObject({
+      hits: 3,
+      misses: 1,
+    })
+    expect(cached.trace('t:2')).toMatchObject({ started: 10, finished: 11 })
+
+    const bypass = detail(minimal([source, { ...cdn, maxObjectBytes: 999 }, app('origin', 2)], edges, 40))
+    expect(bypass.snapshot().components.find((item) => item.id === 'edge')).toMatchObject({
+      hits: 0,
+      misses: 4,
+    })
+    expect(bypass.snapshot().components.find((item) => item.id === 'origin')?.received).toBe(4)
+  })
+
+  it('adds byte transfer time to the appropriate object storage operation', () => {
+    const store = { ...component('object-store', 'store'), readMs: 2, writeMs: 5, bytesPerMs: 100 }
+    const edges = [makeLink('t', 'store')]
+    expect(detail(minimal([source, store], edges)).trace('t:1')?.finished).toBe(12)
+    expect(detail(minimal([{ ...source, readRatio: 0 }, store], edges)).trace('t:1')?.finished).toBe(15)
+  })
+
+  it('reuses warm serverless slots and cold starts after an outage or idle expiry', () => {
+    const fn = { ...component('serverless', 'fn'), serviceMs: 2, coldStartMs: 4, idleMs: 15 }
+    const edges = [makeLink('t', 'fn')]
+    const scenario = minimal([source, fn], edges, 40)
+    scenario.faults = [
+      { atMs: 17, kind: 'down', target: 'fn' },
+      { atMs: 19, kind: 'up', target: 'fn' },
+    ]
+    const engine = detail(scenario)
+    expect([1, 2, 3].map((id) => engine.trace(`t:${id}`)?.finished)).toEqual([6, 12, 26])
+    const sparse = detail(minimal([{ ...source, rate: 20 }, fn], edges, 120))
+    const second = sparse.trace('t:2')!
+    expect(second.finished! - second.started).toBe(6)
+  })
+
+  it('serializes the compressed payload on the downstream link', () => {
+    const compressor = { ...component('compressor', 'zip'), serviceMs: 2, outputRatio: 0.25 }
+    const edges = [makeLink('t', 'zip'), { ...makeLink('zip', 'a'), bandwidthKbps: 1000 }]
+    const trace = detail(minimal([source, compressor, app('a', 1)], edges)).trace('t:1')
+    expect(trace?.finished).toBe(5)
+    expect(trace?.events).toContainEqual(expect.objectContaining({ detail: '1000 → 250 bytes' }))
+  })
+
+  it('paces traffic in FIFO order and rejects requests beyond the shaper queue', () => {
+    const shaper = { ...component('shaper', 'pace'), rate: 25, queue: 2 }
+    const engine = detail(
+      minimal([source, shaper, app('a', 1)], [makeLink('t', 'pace'), makeLink('pace', 'a')]),
+    )
+    expect([1, 2, 3].map((id) => engine.trace(`t:${id}`)?.finished)).toEqual([2, 42, 82])
+    expect(engine.trace('t:4')).toMatchObject({ outcome: 'queue-full' })
+  })
+})
+
 describe('request timing and accounting', () => {
   it('accumulates fractional ramp arrivals and applies scheduled rate changes at the target tick', () => {
     const ramp = single()

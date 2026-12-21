@@ -61,6 +61,7 @@ interface NodeState {
   cursor: number
   nextStart: number
   wakeAt?: number
+  warmUntil?: number[]
   entries: Map<number, number>
   hits: number
   misses: number
@@ -187,7 +188,7 @@ export class Simulation {
       }
       this.nodes.set(spec.id, state)
       if (spec.type === 'traffic') this.schedule(0, { type: 'arrival', node: spec.id })
-      if (spec.type === 'cache') this.caches.push(state)
+      if (spec.type === 'cache' || spec.type === 'cdn') this.caches.push(state)
       if (spec.type === 'replica') {
         const group = this.replicas.get(spec.primary) ?? []
         group.push(state)
@@ -485,6 +486,10 @@ export class Simulation {
         break
       case 'app':
       case 'database':
+      case 'object-store':
+      case 'serverless':
+      case 'compressor':
+      case 'shaper':
         this.admit(request, node)
         break
       case 'replica':
@@ -492,6 +497,7 @@ export class Simulation {
         else this.admit(request, node)
         break
       case 'cache':
+      case 'cdn':
         this.record('processing', node.spec.id, request, `Cache lookup: ${node.spec.lookupMs} ms`)
         request.location = node.spec.id
         node.active.add(request.trace.id)
@@ -728,9 +734,11 @@ export class Simulation {
     const spec = node.spec
     return spec.type === 'app'
       ? spec.capacity * node.instances
-      : spec.type === 'database' || spec.type === 'replica' || spec.type === 'worker'
+      : 'capacity' in spec
         ? spec.capacity
-        : 0
+        : spec.type === 'shaper'
+          ? 1
+          : 0
   }
 
   private account(node: NodeState) {
@@ -773,7 +781,7 @@ export class Simulation {
 
   private admit(request: Request, node: NodeState) {
     const spec = node.spec
-    if (spec.type !== 'app' && spec.type !== 'database' && spec.type !== 'replica') return
+    if (!('queue' in spec)) return
     request.location = spec.id
     if (!node.queue.size && node.active.size < this.capacity(node) && node.nextStart <= this.clock) {
       this.start(request, node)
@@ -791,19 +799,41 @@ export class Simulation {
 
   private start(request: Request, node: NodeState) {
     const spec = node.spec
-    if (spec.type !== 'app' && spec.type !== 'database' && spec.type !== 'replica') return
+    if (!('queue' in spec)) return
     this.account(node)
     node.active.add(request.trace.id)
     if (spec.type === 'database' && spec.maxRps) {
       node.nextStart = this.clock + Math.ceil(1_000 / spec.maxRps)
     }
-    const delay =
-      spec.type === 'app'
-        ? spec.serviceMs
-        : spec.type === 'database' && request.trace.kind === 'write'
-          ? spec.writeMs
-          : spec.readMs
-    this.record('processing', spec.id, request, `${delay} ms`)
+    let delay: number
+    let activity = ''
+    switch (spec.type) {
+      case 'app':
+      case 'compressor':
+        delay = spec.serviceMs
+        break
+      case 'serverless': {
+        const warm = node.warmUntil ?? []
+        while (warm.length && warm[0] <= this.clock) warm.shift()
+        const cold = warm.shift() === undefined
+        delay = spec.serviceMs + (cold ? spec.coldStartMs : 0)
+        activity = cold ? 'Cold start · ' : 'Warm invocation · '
+        break
+      }
+      case 'shaper':
+        node.nextStart = this.clock + Math.ceil(1000 / spec.rate)
+        delay = 1
+        break
+      case 'replica':
+        delay = spec.readMs
+        break
+      case 'database':
+      case 'object-store':
+        delay = request.trace.kind === 'write' ? spec.writeMs : spec.readMs
+        if (spec.type === 'object-store') delay += Math.ceil(request.bytes / spec.bytesPerMs)
+        break
+    }
+    this.record('processing', spec.id, request, `${activity}${delay} ms`)
     this.schedule(this.clock + delay, { type: 'complete', request: request.trace.id, node: spec.id })
   }
 
@@ -829,10 +859,24 @@ export class Simulation {
     this.account(node)
     node.active.delete(request.trace.id)
     node.finished++
+    if (node.spec.type === 'serverless') (node.warmUntil ??= []).push(this.clock + node.spec.idleMs)
     const replicationDetail = this.observeDataAccess(node, request)
-    this.record('processed', node.spec.id, request, replicationDetail)
+    if (node.spec.type === 'compressor') {
+      const previousBytes = request.bytes
+      request.bytes = Math.max(1, Math.ceil(previousBytes * node.spec.outputRatio))
+      this.record('processed', node.spec.id, request, `${previousBytes} → ${request.bytes} bytes`)
+    } else {
+      this.record('processed', node.spec.id, request, replicationDetail)
+    }
     this.drain(node)
-    if (node.spec.type === 'cache') {
+    if (
+      node.spec.type === 'cdn' &&
+      request.trace.kind === 'read' &&
+      request.bytes > node.spec.maxObjectBytes
+    ) {
+      node.misses++
+      this.record('miss', node.spec.id, request, 'Payload exceeds CDN cache limit · bypassed')
+    } else if (node.spec.type === 'cache' || node.spec.type === 'cdn') {
       const key = request.trace.key
       if (request.trace.kind === 'read') {
         const expiry = node.entries.get(key)
@@ -940,7 +984,12 @@ export class Simulation {
   private fillCaches(request: Request) {
     for (const fill of request.fills) {
       const node = this.nodes.get(fill.node)!
-      if (node.offline || node.epoch !== fill.epoch || node.spec.type !== 'cache') continue
+      if (
+        node.offline ||
+        node.epoch !== fill.epoch ||
+        (node.spec.type !== 'cache' && node.spec.type !== 'cdn')
+      )
+        continue
       const key = request.trace.key
       if (fill.revision !== (this.keyRevisions.get(key) ?? 0)) continue
       node.entries.delete(key)
@@ -970,6 +1019,7 @@ export class Simulation {
         node.offline = true
         node.epoch++
         node.entries.clear()
+        node.warmUntil = undefined
         for (const id of [...node.active, ...node.queue]) {
           const request = this.pending.get(id)
           if (request) this.finish(request, 'offline', fault.target)

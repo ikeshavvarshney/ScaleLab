@@ -81,6 +81,60 @@ test('uses the editor with IndexedDB blocked', async ({ page }) => {
   expect((await download).suggestedFilename()).toBe('e-commerce-flash-sale.json')
 })
 
+test('configures and runs the five specialized component types', async ({ page }) => {
+  await openExample(page, 'Client and server')
+  await page.getByRole('button', { name: 'Build components' }).click()
+  for (const [name, field] of [
+    ['CDN edge cache', 'Maximum cached payload (bytes)'],
+    ['Object storage', 'Bytes per millisecond per slot'],
+    ['Serverless function', 'Cold start (ms)'],
+    ['Payload compressor', 'Output size ratio'],
+    ['Traffic shaper', 'Release rate (req/s)'],
+  ]) {
+    await page.getByLabel('Find a component').fill(name)
+    await page.locator('.component-list').getByRole('button', { name, exact: true }).click()
+    await expect(page.getByLabel(field, { exact: true })).toBeVisible()
+  }
+
+  const sample: Scenario = {
+    ...example(1),
+    name: 'Edge ingestion path',
+    durationMs: 1800,
+    nodes: [
+      { ...component('traffic', 'traffic', 0, 100), keySpace: 1, readRatio: 1 },
+      component('shaper', 'pace', 220, 100),
+      component('compressor', 'zip', 440, 100),
+      component('cdn', 'edge', 660, 100),
+      component('serverless', 'fn', 880, 100),
+      component('object-store', 'store', 1100, 100),
+    ],
+    edges: [
+      link('traffic', 'pace'),
+      link('pace', 'zip'),
+      link('zip', 'edge'),
+      link('edge', 'fn'),
+      link('fn', 'store'),
+    ],
+    invariants: [],
+  }
+  await page.getByLabel('Import scenario file').setInputFiles({
+    name: 'edge-ingestion.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(sample)),
+  })
+  await expect(page.getByLabel('Project name')).toHaveValue('Edge ingestion path')
+  await expect(page.locator('.react-flow__node[data-id="store"] .source')).toHaveCount(0)
+  await page.getByLabel('Simulation speed').selectOption('8')
+  await page.getByRole('button', { name: 'Run', exact: true }).click()
+  await expect(page.getByText('Run complete', { exact: true })).toBeVisible()
+  await page.getByRole('tab', { name: 'Diagnostics' }).click()
+  const metrics = runScenario(sample).metrics
+  await expect(diagnostic(page, 'Succeeded')).toHaveText(String(metrics.succeeded))
+  await expect(diagnostic(page, 'Cache hit ratio')).toHaveText(
+    new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 1 }).format(metrics.cacheHitRatio),
+  )
+})
+
 test('edits a gateway and autoscaler and shows their measured effects', async ({ page }) => {
   const sample = example(1)
   const scenario: Scenario = {

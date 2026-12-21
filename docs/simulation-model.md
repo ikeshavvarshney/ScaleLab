@@ -24,6 +24,8 @@ Primary writes increment a per-key version and schedule asynchronous propagation
 
 A message queue acknowledges an admitted client request and creates a separate job linked to its request ID. Its bounded backlog includes in-flight jobs and delayed retries. One worker destination admits jobs up to its configured concurrency. Full workers, partitions, packet loss, and outages retry after a fixed delay until the broker retry budget runs out. A worker crash interrupts active jobs. The broker keeps accepted jobs while offline, and attempts made during an outage count against the retry budget. Worker outcomes never retroactively change the enqueue acknowledgment.
 
+The **CDN edge cache** uses TTL and LRU and bypasses reads above its payload limit. **Object storage** ends a request after a base read or write delay plus the payload size divided by configured per-slot byte throughput, rounded up to a millisecond. A **serverless function** reuses completed slots within their warm window. An expired slot or a recovered outage incurs the configured cold-start delay. A **payload compressor** spends CPU time before reducing the request size used by downstream links. A **traffic shaper** releases queued requests in FIFO order, spacing start times by the configured interval rounded up to a millisecond. Its bounded queue rejects overflow.
+
 ## Metrics
 
 | Metric                    | Definition                                                                                                                                  |

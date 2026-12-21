@@ -62,6 +62,50 @@ export function component(type: ArchitectureNode['type'], id: string, x = 0, y =
       return { ...base, type, name: 'Job queue', backlog: 50, retries: 3, retryMs: 150 }
     case 'worker':
       return { ...base, type, name: 'Background worker', capacity: 8, serviceMs: 55 }
+    case 'cdn':
+      return {
+        ...base,
+        type,
+        name: 'CDN edge cache',
+        entries: 100,
+        ttlMs: 5000,
+        lookupMs: 2,
+        maxObjectBytes: 65_536,
+      }
+    case 'object-store':
+      return {
+        ...base,
+        type,
+        name: 'Object storage',
+        capacity: 8,
+        queue: 40,
+        readMs: 20,
+        writeMs: 45,
+        bytesPerMs: 2048,
+      }
+    case 'serverless':
+      return {
+        ...base,
+        type,
+        name: 'Serverless function',
+        capacity: 8,
+        queue: 25,
+        serviceMs: 25,
+        coldStartMs: 160,
+        idleMs: 500,
+      }
+    case 'compressor':
+      return {
+        ...base,
+        type,
+        name: 'Payload compressor',
+        capacity: 8,
+        queue: 20,
+        serviceMs: 6,
+        outputRatio: 0.4,
+      }
+    case 'shaper':
+      return { ...base, type, name: 'Traffic shaper', rate: 90, queue: 40 }
   }
 }
 

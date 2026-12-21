@@ -18,10 +18,15 @@ import {
 import type { Connection, Edge, EdgeChange, EdgeProps, Node, NodeChange, NodeProps } from '@xyflow/react'
 import {
   Activity,
+  Archive,
   ArrowRightLeft,
+  Boxes,
+  Clock3,
+  Cloud,
   Database,
   DatabaseBackup,
   Layers2,
+  PackageMinus,
   Server,
   ShieldCheck,
   Workflow,
@@ -29,6 +34,7 @@ import {
 } from 'lucide-react'
 import type { ComponentMetrics, LinkMetrics } from '@scalelab/engine'
 import type { ArchitectureNode, Scenario } from '@scalelab/schema'
+import { isTerminal } from '@scalelab/schema'
 import { percent } from './ui'
 import { AnimatedNumber } from './animated-number'
 
@@ -42,6 +48,11 @@ export const componentLibrary = {
   cache: { label: 'Cache', icon: Zap, color: 'green' },
   queue: { label: 'Message queue', icon: Layers2, color: 'amber' },
   worker: { label: 'Background worker', icon: Workflow, color: 'blue' },
+  cdn: { label: 'CDN edge cache', icon: Cloud, color: 'green' },
+  'object-store': { label: 'Object storage', icon: Archive, color: 'amber' },
+  serverless: { label: 'Serverless function', icon: Boxes, color: 'blue' },
+  compressor: { label: 'Payload compressor', icon: PackageMinus, color: 'violet' },
+  shaper: { label: 'Traffic shaper', icon: Clock3, color: 'cyan' },
 } satisfies Record<ArchitectureNode['type'], { label: string; icon: typeof Activity; color: string }>
 
 export const componentDragType = 'application/scalelab-component'
@@ -54,24 +65,51 @@ function ArchitectureCard({ data, selected }: NodeProps<CanvasNode>) {
   const item = componentLibrary[spec.type]
   const Icon = item.icon
   const label = metric?.status ?? 'healthy'
-  const value =
-    spec.type === 'traffic'
-      ? `${spec.rate} req/s`
-      : spec.type === 'app'
-        ? `${metric?.instances ?? spec.instances} instance${(metric?.instances ?? spec.instances) === 1 ? '' : 's'}`
-        : spec.type === 'database'
-          ? `${spec.capacity} connections`
-          : spec.type === 'replica'
-            ? `${spec.lagMs} ms replication`
-            : spec.type === 'gateway'
-              ? `${spec.rate} req/s limit`
-              : spec.type === 'cache'
-                ? `${spec.entries} keys`
-                : spec.type === 'queue'
-                  ? `${spec.backlog} job slots`
-                  : spec.type === 'worker'
-                    ? `${spec.capacity} work slots`
-                    : spec.strategy.replaceAll('-', ' ')
+  let value: string
+  switch (spec.type) {
+    case 'traffic':
+      value = `${spec.rate} req/s`
+      break
+    case 'app': {
+      const instances = metric?.instances ?? spec.instances
+      value = `${instances} instance${instances === 1 ? '' : 's'}`
+      break
+    }
+    case 'database':
+      value = `${spec.capacity} connections`
+      break
+    case 'replica':
+      value = `${spec.lagMs} ms replication`
+      break
+    case 'gateway':
+      value = `${spec.rate} req/s limit`
+      break
+    case 'cache':
+    case 'cdn':
+      value = `${spec.entries} keys`
+      break
+    case 'queue':
+      value = `${spec.backlog} job slots`
+      break
+    case 'worker':
+      value = `${spec.capacity} work slots`
+      break
+    case 'balancer':
+      value = spec.strategy.replaceAll('-', ' ')
+      break
+    case 'object-store':
+      value = `${spec.bytesPerMs} bytes/ms`
+      break
+    case 'serverless':
+      value = `${spec.coldStartMs} ms cold start`
+      break
+    case 'compressor':
+      value = `${percent(spec.outputRatio)} of original`
+      break
+    case 'shaper':
+      value = `${spec.rate} req/s paced`
+      break
+  }
   return (
     <article className={`architecture-card ${selected ? 'selected' : ''} ${emphasized ? 'emphasized' : ''}`}>
       {spec.type !== 'traffic' && <Handle type="target" position={Position.Left} />}
@@ -86,9 +124,7 @@ function ArchitectureCard({ data, selected }: NodeProps<CanvasNode>) {
         <span>{value}</span>
         {Boolean(metric?.capacity) && <AnimatedNumber value={metric!.utilization} format={percent} />}
       </div>
-      {spec.type !== 'database' && spec.type !== 'replica' && spec.type !== 'worker' && (
-        <Handle type="source" position={Position.Right} />
-      )}
+      {!isTerminal(spec.type) && <Handle type="source" position={Position.Right} />}
     </article>
   )
 }

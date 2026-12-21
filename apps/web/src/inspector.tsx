@@ -203,15 +203,23 @@ export function Inspector({
                 />
               </>
             )}
-            {(node?.type === 'app' || node?.type === 'database' || node?.type === 'replica') && (
+            {node && 'queue' in node && (
               <>
-                <NumberField
-                  label={node.type === 'app' ? 'Slots per instance' : 'Connections'}
-                  value={node.capacity}
-                  min={1}
-                  max={256}
-                  set={(capacity) => update({ capacity })}
-                />
+                {'capacity' in node && (
+                  <NumberField
+                    label={
+                      node.type === 'app'
+                        ? 'Slots per instance'
+                        : node.type === 'database' || node.type === 'replica'
+                          ? 'Connections'
+                          : 'Concurrent slots'
+                    }
+                    value={node.capacity}
+                    min={1}
+                    max={256}
+                    set={(capacity) => update({ capacity })}
+                  />
+                )}
                 <NumberField
                   label="Queue capacity"
                   value={node.queue}
@@ -220,6 +228,77 @@ export function Inspector({
                   set={(queue) => update({ queue })}
                 />
               </>
+            )}
+            {(node?.type === 'compressor' || node?.type === 'serverless') && (
+              <NumberField
+                label="Processing time (ms)"
+                value={node.serviceMs}
+                min={1}
+                max={60_000}
+                set={(serviceMs) => update({ serviceMs })}
+              />
+            )}
+            {node?.type === 'compressor' && (
+              <NumberField
+                label="Output size ratio"
+                value={node.outputRatio}
+                min={0.01}
+                max={1}
+                step={0.01}
+                set={(outputRatio) => update({ outputRatio })}
+              />
+            )}
+            {node?.type === 'serverless' && (
+              <>
+                <NumberField
+                  label="Cold start (ms)"
+                  value={node.coldStartMs}
+                  min={0}
+                  max={60_000}
+                  set={(coldStartMs) => update({ coldStartMs })}
+                />
+                <NumberField
+                  label="Warm reuse window (ms)"
+                  value={node.idleMs}
+                  min={1}
+                  max={300_000}
+                  set={(idleMs) => update({ idleMs })}
+                />
+              </>
+            )}
+            {node?.type === 'object-store' && (
+              <>
+                <NumberField
+                  label="Base read time (ms)"
+                  value={node.readMs}
+                  min={1}
+                  max={60_000}
+                  set={(readMs) => update({ readMs })}
+                />
+                <NumberField
+                  label="Base write time (ms)"
+                  value={node.writeMs}
+                  min={1}
+                  max={60_000}
+                  set={(writeMs) => update({ writeMs })}
+                />
+                <NumberField
+                  label="Bytes per millisecond per slot"
+                  value={node.bytesPerMs}
+                  min={1}
+                  max={1_000_000}
+                  set={(bytesPerMs) => update({ bytesPerMs })}
+                />
+              </>
+            )}
+            {node?.type === 'shaper' && (
+              <NumberField
+                label="Release rate (req/s)"
+                value={node.rate}
+                min={1}
+                max={1000}
+                set={(rate) => update({ rate })}
+              />
             )}
             {node?.type === 'app' && (
               <>
@@ -357,7 +436,7 @@ export function Inspector({
                 />
               </>
             )}
-            {node?.type === 'cache' && (
+            {(node?.type === 'cache' || node?.type === 'cdn') && (
               <>
                 <NumberField
                   label="Maximum keys"
@@ -381,6 +460,15 @@ export function Inspector({
                   set={(lookupMs) => update({ lookupMs })}
                 />
               </>
+            )}
+            {node?.type === 'cdn' && (
+              <NumberField
+                label="Maximum cached payload (bytes)"
+                value={node.maxObjectBytes}
+                min={1}
+                max={1_000_000}
+                set={(maxObjectBytes) => update({ maxObjectBytes })}
+              />
             )}
             {node?.type === 'queue' && (
               <>
@@ -525,7 +613,7 @@ export function Inspector({
                       <AnimatedNumber value={metric.rejected} format={count} />
                     </dd>
                   </div>
-                  {node?.type === 'cache' && (
+                  {(node?.type === 'cache' || node?.type === 'cdn') && (
                     <div>
                       <dt>Cache hits / misses</dt>
                       <dd>

@@ -103,8 +103,54 @@ export const nodeSchema = z.discriminatedUnion('type', [
   base
     .extend({ type: z.literal('worker'), capacity: integer(1, 256), serviceMs: integer(1, 60_000) })
     .strict(),
+  base
+    .extend({
+      type: z.literal('cdn'),
+      entries: integer(1, 10_000),
+      ttlMs: integer(1, limits.durationMs),
+      lookupMs: integer(1, 60_000),
+      maxObjectBytes: integer(1, 1_000_000),
+    })
+    .strict(),
+  base
+    .extend({
+      type: z.literal('object-store'),
+      ...service,
+      readMs: integer(1, 60_000),
+      writeMs: integer(1, 60_000),
+      bytesPerMs: integer(1, 1_000_000),
+    })
+    .strict(),
+  base
+    .extend({
+      type: z.literal('serverless'),
+      ...service,
+      serviceMs: integer(1, 60_000),
+      coldStartMs: integer(0, 60_000),
+      idleMs: integer(1, limits.durationMs),
+    })
+    .strict(),
+  base
+    .extend({
+      type: z.literal('compressor'),
+      ...service,
+      serviceMs: integer(1, 60_000),
+      outputRatio: z.number().min(0.01).max(1),
+    })
+    .strict(),
+  base
+    .extend({
+      type: z.literal('shaper'),
+      queue: service.queue,
+      rate: integer(1, 1000),
+    })
+    .strict(),
 ])
 export type ArchitectureNode = z.infer<typeof nodeSchema>
+
+export function isTerminal(type: ArchitectureNode['type']) {
+  return type === 'database' || type === 'replica' || type === 'worker' || type === 'object-store'
+}
 
 export const edgeSchema = z
   .object({
@@ -169,13 +215,8 @@ export const scenarioSchema = z
       const source = nodes.get(edge.source)
       const target = nodes.get(edge.target)
       if (!source || !target) return issue(['edges', index], 'Link endpoints must exist')
-      if (
-        source.type === 'database' ||
-        source.type === 'replica' ||
-        source.type === 'worker' ||
-        target.type === 'traffic'
-      ) {
-        issue(['edges', index], 'Databases and workers terminate paths and traffic generators start them')
+      if (isTerminal(source.type) || target.type === 'traffic') {
+        issue(['edges', index], 'Storage and workers terminate paths and traffic generators start them')
       }
       if ((source.type === 'queue') !== (target.type === 'worker')) {
         issue(
@@ -205,7 +246,12 @@ export const scenarioSchema = z
     for (const node of scenario.nodes) {
       if (!visited.has(node.id)) issue(['nodes'], `${node.name} is disconnected from traffic`)
       const outgoing = connections.get(node.id)?.length ?? 0
-      if (['traffic', 'balancer', 'cache', 'gateway', 'queue'].includes(node.type) && outgoing === 0) {
+      if (
+        ['traffic', 'balancer', 'cache', 'gateway', 'queue', 'cdn', 'compressor', 'shaper'].includes(
+          node.type,
+        ) &&
+        outgoing === 0
+      ) {
         issue(['edges'], `${node.name} needs a downstream connection`)
       }
       if (outgoing > 1 && !['balancer'].includes(node.type)) {
