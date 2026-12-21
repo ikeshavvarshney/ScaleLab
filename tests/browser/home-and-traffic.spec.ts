@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { example } from '../../scenarios/catalog'
+import { example } from '@scalelab/scenarios'
 
 test('opens the workbench from the homepage and keeps the draft when returning', async ({ page }) => {
   const errors: string[] = []

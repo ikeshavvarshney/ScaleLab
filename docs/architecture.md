@@ -23,9 +23,10 @@ flowchart LR
 
 - `packages/schema` owns the JSON contract, bounds, and graph validation. The browser and CLI reject invalid inputs before constructing a simulation.
 - `packages/engine` uses virtual time and keeps simulation state independent of rendering and storage. Its public inputs are scenarios, event positions, and virtual timestamps.
+- `packages/scenarios` provides the default examples and component builders through `@scalelab/scenarios`. The browser, CLI, tests, and benchmarks use the same catalog.
 - `apps/web` builds the architecture editor with React Flow. Zustand keeps the current scenario and undo history. Dexie saves drafts and explicit copies in IndexedDB. LocalStorage holds the theme preference.
-- The worker owns a mutable simulation. It advances in bounded batches and sends immutable summaries. ECharts plots a downsampled series from those summaries. Trace details are fetched on demand.
+- `apps/web/src/home` holds the landing page and its preview image. `apps/web/src/workbench` holds the graph editor, inspector, dialogs, project storage, and telemetry. `apps/web/src/simulation` holds the worker and its message protocol. The worker advances in bounded batches and sends immutable summaries. ECharts plots a downsampled series from those summaries, and the workbench fetches trace details on demand.
 - `apps/cli` runs the engine once and returns JSON. Regression invariants live in the scenario and can travel with exported projects.
-- `scenarios/catalog.ts` is the shared scenario catalog for the web, CLI, tests, and benchmarks.
+- `tests/browser` holds Playwright workflows, `tests/fixtures` holds shared test inputs, and `benchmarks` holds performance workloads. Vitest checks live directly under `tests`.
 
 Node and link arrays define deterministic topology order. Within an array, IDs identify objects and remain stable when comparing two architectures.

@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises'
 import { checkInvariants, runScenario } from '@scalelab/engine'
 import { importScenario, limits } from '@scalelab/schema'
-import { example, exampleNames } from '../../../scenarios/catalog'
+import { example, exampleNames } from '@scalelab/scenarios'
 
 async function main(args: string[]) {
   const [command, value] = args

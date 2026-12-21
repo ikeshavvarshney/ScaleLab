@@ -1,4 +1,4 @@
-import type { ArchitectureNode, Link } from '../packages/schema/src/index'
+import type { ArchitectureNode, Link } from '@scalelab/schema'
 
 export function component<T extends ArchitectureNode['type']>(
   type: T,

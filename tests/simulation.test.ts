@@ -10,7 +10,8 @@ import {
   runScenario,
 } from '@scalelab/engine'
 import type { ArchitectureNode, Scenario } from '@scalelab/schema'
-import { addCatalogCache, component, example, exampleNames, link } from '../scenarios/catalog'
+import { addCatalogCache, component, example, exampleNames, link } from '@scalelab/scenarios'
+import { budgetBoundaryScenario } from './fixtures/event-budget'
 
 const makeLink = (source: string, target: string, latencyMs = 0) => ({
   ...link(source, target),
@@ -590,6 +591,18 @@ describe('reproducibility and analysis', () => {
     second.advance()
     expect(second.snapshot()).toEqual(first.snapshot())
     expect(runScenario(scenario)).toEqual(runScenario(scenario))
+  })
+
+  it('finalizes an exact-size batch and restores its checkpoint', () => {
+    const scenario = budgetBoundaryScenario(3)
+    const engine = new Simulation(scenario)
+    expect(engine.advance(scenario.durationMs, 2)).toBe(2)
+    expect(engine.state).toBe('running')
+    expect(engine.time).toBe(2)
+    expect(engine.advance(scenario.durationMs, 1)).toBe(1)
+    expect(engine.state).toBe('finished')
+    expect(engine.time).toBe(scenario.durationMs)
+    expect(Simulation.restore(engine.checkpoint()).snapshot()).toEqual(engine.snapshot())
   })
 
   it('reports event-budget exhaustion without losing requests', () => {

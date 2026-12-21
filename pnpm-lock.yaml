@@ -17,6 +17,9 @@ importers:
       '@scalelab/engine':
         specifier: workspace:*
         version: link:packages/engine
+      '@scalelab/scenarios':
+        specifier: workspace:*
+        version: link:packages/scenarios
       '@scalelab/schema':
         specifier: workspace:*
         version: link:packages/schema
@@ -83,6 +86,9 @@ importers:
       '@scalelab/engine':
         specifier: workspace:*
         version: link:../../packages/engine
+      '@scalelab/scenarios':
+        specifier: workspace:*
+        version: link:../../packages/scenarios
       '@scalelab/schema':
         specifier: workspace:*
         version: link:../../packages/schema
@@ -107,6 +113,9 @@ importers:
       '@scalelab/engine':
         specifier: workspace:*
         version: link:../../packages/engine
+      '@scalelab/scenarios':
+        specifier: workspace:*
+        version: link:../../packages/scenarios
       '@scalelab/schema':
         specifier: workspace:*
         version: link:../../packages/schema
@@ -158,6 +167,12 @@ importers:
         version: 8.4.4(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)
 
   packages/engine:
+    dependencies:
+      '@scalelab/schema':
+        specifier: workspace:*
+        version: link:../schema
+
+  packages/scenarios:
     dependencies:
       '@scalelab/schema':
         specifier: workspace:*

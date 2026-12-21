@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
-import { example } from '../../scenarios/catalog'
+import { example } from '@scalelab/scenarios'
+import { budgetBoundaryScenario, eventBudgetCases } from '../fixtures/event-budget'
 
 async function ready(page: Page) {
   await page.goto('/#workbench')
@@ -28,6 +29,35 @@ test('pauses, changes speed, resets, and reports budget exhaustion', async ({ pa
   await expect(page.getByText('Resource limit reached', { exact: true })).toBeVisible()
   await expect(events).toHaveText('2 events')
 })
+
+for (const { eventBudget, state, processed, succeeded } of eventBudgetCases) {
+  test(`agrees on playback and comparison with an event budget of ${eventBudget}`, async ({ page }) => {
+    await ready(page)
+    await page.getByRole('button', { name: 'Scenario JSON', exact: true }).click()
+    await page.locator('.cm-content').fill(JSON.stringify(budgetBoundaryScenario(eventBudget)))
+    await page.getByRole('button', { name: 'Apply JSON' }).click()
+
+    const finished = state === 'finished'
+    await page.getByRole('button', { name: 'Run', exact: true }).click()
+    await expect(
+      page.getByText(finished ? 'Run complete' : 'Resource limit reached', { exact: true }),
+    ).toBeVisible()
+    await expect(page.locator('.event-count')).toHaveText(`${processed} events`)
+    if (finished) {
+      await page.getByRole('button', { name: 'Simulation settings' }).click()
+      await expect(page.getByText(`Pass · observed ${succeeded}`, { exact: true })).toBeVisible()
+      await page.getByRole('button', { name: 'Close dialog' }).click()
+    }
+
+    await page.getByRole('button', { name: 'Compare', exact: true }).click()
+    await page.getByRole('button', { name: 'Pin current as baseline' }).click()
+    await page.getByRole('button', { name: 'Compare', exact: true }).click()
+    await page.getByRole('button', { name: 'Run comparison' }).click()
+    await expect(page.getByRole('rowheader', { name: 'Successful throughput' })).toBeVisible()
+    const partial = page.getByText('A run exhausted its resource budget. These results are partial.')
+    await expect(partial).toHaveCount(finished ? 0 : 1)
+  })
+}
 
 test('edits and validates scenario JSON and keeps the edit in undo history', async ({ page }) => {
   await ready(page)

@@ -1,4 +1,4 @@
-import type { ArchitectureNode, Scenario } from '../packages/schema/src/index'
+import type { ArchitectureNode, Scenario } from '@scalelab/schema'
 import { component, link } from './components'
 
 function named<T extends ArchitectureNode['type']>(type: T, id: string, name: string) {

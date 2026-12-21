@@ -1,5 +1,5 @@
 import { ArrowRight, GitCompareArrows, History, Workflow, Zap } from 'lucide-react'
-import workbench from '../../../docs/screenshots/workbench.png'
+import workbench from './workbench.png'
 import './home.css'
 
 export function Home() {

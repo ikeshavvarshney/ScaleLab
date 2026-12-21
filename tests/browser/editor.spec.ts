@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import type { Scenario } from '@scalelab/schema'
-import { component, example } from '../../scenarios/catalog'
+import { component, example } from '@scalelab/scenarios'
 
 async function exportedScenario(page: Page): Promise<Scenario> {
   const download = page.waitForEvent('download')

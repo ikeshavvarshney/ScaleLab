@@ -1,7 +1,7 @@
 import { cpus, platform, release, totalmem } from 'node:os'
 import { performance } from 'node:perf_hooks'
 import { runScenario } from '@scalelab/engine'
-import { example } from '../scenarios/catalog'
+import { example } from '@scalelab/scenarios'
 
 const scenario = example()
 const heavy = {

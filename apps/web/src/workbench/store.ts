@@ -1,7 +1,7 @@
 import Dexie, { type EntityTable } from 'dexie'
 import { create } from 'zustand'
 import type { Scenario } from '@scalelab/schema'
-import { example } from '../../../scenarios/catalog'
+import { example } from '@scalelab/scenarios'
 
 export interface SavedProject {
   id: string

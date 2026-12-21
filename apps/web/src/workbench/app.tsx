@@ -35,7 +35,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { importScenario, limits, parseScenario } from '@scalelab/schema'
 import type { ArchitectureNode, Fault, Scenario } from '@scalelab/schema'
 import type { Checkpoint, EngineView, Failure, Trace } from '@scalelab/engine'
-import { addCatalogCache, component, example, exampleNames, link } from '../../../scenarios/catalog'
+import { addCatalogCache, component, example, exampleNames, link } from '@scalelab/scenarios'
 import { AnimatedNumber } from './animated-number'
 import { Canvas, componentDragPrefix, componentDragType, componentLibrary } from './canvas'
 import type { GraphHighlight } from './canvas'
@@ -44,10 +44,10 @@ import { Inspector, NumberField } from './inspector'
 import { IncidentDialog } from './incident-dialog'
 import { MetricsBar, Observability } from './observability'
 import type { Sample } from './charts'
-import type { CanvasFrame, IncidentReport, WorkerCommand, WorkerUpdate } from './protocol'
+import type { CanvasFrame, IncidentReport, WorkerCommand, WorkerUpdate } from '../simulation/protocol'
 import { projects, useEditor } from './store'
 import type { SavedProject } from './store'
-import { readTheme } from './theme'
+import { readTheme } from '../theme'
 import { Button, IconButton, Modal, downloadJson, seconds } from './ui'
 
 type Pane = 'components' | 'examples' | 'projects'
@@ -138,7 +138,9 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
   const openIncident = useCallback(() => setDialog('incident'), [])
 
   useEffect(() => {
-    const instance = new Worker(new URL('./simulation.worker.ts', import.meta.url), { type: 'module' })
+    const instance = new Worker(new URL('../simulation/simulation.worker.ts', import.meta.url), {
+      type: 'module',
+    })
     worker.current = instance
     instance.onmessage = ({ data }: MessageEvent<WorkerUpdate>) => {
       switch (data.type) {
@@ -429,7 +431,9 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
     if (command.type === 'incident-report') setIncidentReport(undefined)
     setBusy(true)
     setAnalysisError('')
-    const instance = new Worker(new URL('./simulation.worker.ts', import.meta.url), { type: 'module' })
+    const instance = new Worker(new URL('../simulation/simulation.worker.ts', import.meta.url), {
+      type: 'module',
+    })
     analysisWorker.current = instance
     const done = () => {
       instance.terminate()

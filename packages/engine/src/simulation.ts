@@ -258,14 +258,14 @@ export class Simulation {
     }
     const target = Math.min(this.scenario.durationMs, Math.max(this.clock, Math.floor(targetMs)))
     let count = 0
-    while (this.status === 'running' && count < maxSteps) {
+    while (this.status === 'running') {
       const next = this.scheduler.peek()
       if (!next || next.time > target) {
         this.clock = target
         if (target === this.scenario.durationMs) this.status = 'finished'
         break
       }
-      if (!this.step()) break
+      if (count === maxSteps || !this.step()) break
       count++
     }
     return count

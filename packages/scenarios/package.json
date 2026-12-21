@@ -1,0 +1,9 @@
+{
+  "name": "@scalelab/scenarios",
+  "private": true,
+  "type": "module",
+  "exports": "./src/catalog.ts",
+  "dependencies": {
+    "@scalelab/schema": "workspace:*"
+  }
+}

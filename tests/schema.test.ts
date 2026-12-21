@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { importScenario, limits, parseScenario } from '@scalelab/schema'
-import { example } from '../scenarios/catalog'
+import { example } from '@scalelab/scenarios'
 
 describe('scenario validation', () => {
   it.each([

@@ -34,7 +34,7 @@ test('production worker runs, replays, traces, and compares architectures', asyn
   await page.getByRole('tab', { name: 'Charts' }).click()
   await expect(page.getByRole('img', { name: /P95 latency/ })).toBeVisible()
   await expect(page.locator('.chart canvas').first()).toBeVisible()
-  if (process.env.SCALELAB_CAPTURE === '1') await page.screenshot({ path: 'docs/screenshots/workbench.png' })
+  if (process.env.SCALELAB_CAPTURE === '1') await page.screenshot({ path: 'apps/web/src/home/workbench.png' })
   await page.getByRole('tab', { name: 'Traces' }).click()
   await page.locator('.trace-list > button').filter({ hasText: 'success' }).first().click()
   await page.getByRole('button', { name: 'Highlight path' }).click()

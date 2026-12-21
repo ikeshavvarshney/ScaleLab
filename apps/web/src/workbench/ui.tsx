@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react'
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import { X } from 'lucide-react'
-import { Button } from './components/ui/button'
-export { Button } from './components/ui/button'
+import { Button } from '../components/ui/button'
+export { Button } from '../components/ui/button'
 
 export function IconButton({
   label,

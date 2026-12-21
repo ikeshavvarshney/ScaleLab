@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
-import { example } from '../scenarios/catalog'
+import { example } from '@scalelab/scenarios'
+import { budgetBoundaryScenario, eventBudgetCases } from './fixtures/event-budget'
 
 const binary = fileURLToPath(import.meta.resolve('tsx/cli'))
 const entry = fileURLToPath(new URL('../apps/cli/src/index.ts', import.meta.url))
@@ -19,6 +20,28 @@ it('reports a successful example run as JSON', () => {
   expect(response.status).toBe(0)
   expect(JSON.parse(response.stdout)).toMatchObject({ pass: true, result: { state: 'finished' } })
 }, 15_000)
+
+it.each(eventBudgetCases)(
+  'reports $state with an event budget of $eventBudget',
+  ({ eventBudget, state, processed, succeeded }) => {
+    const directory = mkdtempSync(join(tmpdir(), 'scalelab-budget-'))
+    const path = join(directory, 'scenario.json')
+    try {
+      writeFileSync(path, JSON.stringify(budgetBoundaryScenario(eventBudget)))
+      const response = invoke('run', path)
+      const pass = state === 'finished'
+      expect(response.status).toBe(pass ? 0 : 1)
+      expect(JSON.parse(response.stdout)).toMatchObject({
+        pass,
+        result: { state, processed, metrics: { succeeded } },
+        invariants: [{ pass, actual: succeeded }],
+      })
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  },
+  15_000,
+)
 
 it('reads a UTF-8 BOM and a scenario filename containing spaces and Unicode', () => {
   const directory = mkdtempSync(join(tmpdir(), 'scalelab-cli-'))

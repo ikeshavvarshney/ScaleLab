@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { runScenario } from '@scalelab/engine'
-import { example, exampleNames } from '../scenarios/catalog'
+import { example, exampleNames } from '@scalelab/scenarios'
 
 const reference = [
   { arrived: 2100, succeeded: 1677, failed: 417, pending: 6, p95Ms: 507 },

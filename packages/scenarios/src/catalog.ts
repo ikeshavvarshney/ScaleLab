@@ -1,5 +1,5 @@
-import type { ArchitectureNode, Scenario } from '../packages/schema/src/index'
-import { limits } from '../packages/schema/src/index'
+import type { ArchitectureNode, Scenario } from '@scalelab/schema'
+import { limits } from '@scalelab/schema'
 
 import { component, link } from './components'
 import { advancedExamples } from './advanced'

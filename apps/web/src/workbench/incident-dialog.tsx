@@ -1,7 +1,7 @@
 import type { Failure, Metrics } from '@scalelab/engine'
 import type { Scenario } from '@scalelab/schema'
 import { ArrowDownToLine } from 'lucide-react'
-import type { IncidentReport } from './protocol'
+import type { IncidentReport } from '../simulation/protocol'
 import { Button, Modal, downloadJson, integer, milliseconds, seconds } from './ui'
 
 const outcomeRows = [

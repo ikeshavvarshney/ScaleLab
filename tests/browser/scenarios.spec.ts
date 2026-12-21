@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { Scenario } from '@scalelab/schema'
-import { component, example, exampleNames, link } from '../../scenarios/catalog'
+import { component, example, exampleNames, link } from '@scalelab/scenarios'
 import { runScenario, findings } from '@scalelab/engine'
 
 async function openExample(page: Page, name: string) {

@@ -4,10 +4,10 @@ import '@fontsource-variable/inter'
 import '@fontsource-variable/jetbrains-mono'
 import '@xyflow/react/dist/style.css'
 import './style.css'
-import { Home } from './home'
+import { Home } from './home/home'
 import { readTheme } from './theme'
 
-const Workbench = lazy(() => import('./app').then(({ App }) => ({ default: App })))
+const Workbench = lazy(() => import('./workbench/app').then(({ App }) => ({ default: App })))
 const getHash = () => window.location.hash
 function subscribe(onChange: () => void) {
   window.addEventListener('hashchange', onChange)

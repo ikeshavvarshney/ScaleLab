@@ -6,7 +6,7 @@ ScaleLab is a browser-based workbench for distributed systems experiments. Draw 
 
 **Code Olympics Winter Championship 2026 · Precision**
 
-![ScaleLab workbench running the e-commerce flash sale example](docs/screenshots/workbench.png)
+![ScaleLab workbench running the e-commerce flash sale example](apps/web/src/home/workbench.png)
 
 ## Quick start
 
@@ -21,11 +21,16 @@ Open the URL printed by Vite and choose **Open workbench**. A fresh workspace st
 
 ## Try the flash sale
 
-1. Run at 8× speed and follow the forward arrows along active links. The canvas loops after the first pass while recorded telemetry stays fixed. Open **Bottlenecks** and select a reported component to highlight it.
-2. In **Compare**, pin the current architecture. Add instances to both checkout servers, then run the comparison. Saturation shifts to the database.
-3. Select the database and insert the catalog cache. Run again to inspect the hit ratio and database load.
-4. Schedule an application outage, run it, then select its timestamp in **Failures**. Use **Traces** to inspect the route and outcome of one request.
-5. Open **Incident report** in **Failures** to compare the run with and without the schedule. Export the report or replay a recorded change.
+1. Load **E-commerce flash sale** and run at **8×** until **Run complete** appears. Open **Bottlenecks**. The two checkout servers reject 417 requests between them, and the database rejects zero. Select a finding to highlight its component.
+2. Open **Compare** and choose **Pin current as baseline**. Set **Instances** to **2** on both **Checkout API A** and **Checkout API B**. Run the comparison. **Failed requests** drops from 417 to 296. Run the edited architecture and check **Bottlenecks** again. The database now accounts for the queue rejections.
+3. Select **Postgres primary** on the canvas and choose **Insert catalog cache**. In **Simulation settings**, add the regression assertion `succeeded >= 2000`. Run again. The cached design completes 2,096 requests with zero failures and about an 86% cache hit ratio. The new assertion shows **Pass**.
+4. Choose **Export scenario**. Use the downloaded file path in the command below. The CLI should exit `0` and report `"pass": true` with `result.metrics.succeeded` equal to `2096`.
+
+```sh
+pnpm cli run ./e-commerce-flash-sale.json
+```
+
+To investigate a failure, schedule an application outage and select its timestamp in **Failures** after a run. Use **Traces** to inspect one request or open **Incident report** to measure the impact of the schedule and replay a recorded change. The canvas loops after a completed run while the recorded telemetry stays fixed.
 
 The examples library includes focused scenarios for client/server latency, crash recovery, asynchronous jobs, and replication lag. Three larger examples exercise multiple layers and scheduled changes in one run.
 

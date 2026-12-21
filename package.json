@@ -23,6 +23,7 @@
   },
   "devDependencies": {
     "@scalelab/engine": "workspace:*",
+    "@scalelab/scenarios": "workspace:*",
     "@scalelab/schema": "workspace:*",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.58.0",

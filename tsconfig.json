@@ -12,5 +12,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["apps", "packages", "scenarios", "tests", "benchmarks", "*.config.ts"]
+  "include": ["apps", "packages", "tests", "benchmarks", "*.config.ts"]
 }
