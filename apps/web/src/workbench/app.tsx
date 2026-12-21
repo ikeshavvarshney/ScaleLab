@@ -326,12 +326,6 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
               <span>
                 {scenario.nodes.length} components · {scenario.edges.length} links
               </span>
-              {graphPlaying && graphTraffic.size > 0 && (
-                <span className="canvas-traffic-label" title="Arrows sample observed link activity">
-                  <span />
-                  Request flow
-                </span>
-              )}
               {validation.data && view?.state === 'finished' && (
                 <button
                   type="button"
@@ -341,6 +335,12 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
                   {canvasLoop?.playing ? <Pause size={12} /> : <Play size={12} />}
                   {canvasLoop?.playing ? 'Pause canvas loop' : 'Play canvas loop'}
                 </button>
+              )}
+              {graphPlaying && graphTraffic.size > 0 && (
+                <span className="canvas-traffic-label" title="Arrows sample observed link activity">
+                  <span />
+                  Request flow
+                </span>
               )}
               {canvasLoop && (
                 <span className="mono" aria-label="Canvas replay time" data-time={canvasLoop.frame.time}>
