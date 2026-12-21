@@ -32,7 +32,7 @@ jobs:
           SCALELAB_BROWSER: webkit
         run: |
           pnpm exec playwright install webkit
-          pnpm exec playwright test
+          pnpm exec playwright test --output=test-results/webkit
       - name: Upload browser failure artifacts
         if: failure()
         uses: actions/upload-artifact@v4

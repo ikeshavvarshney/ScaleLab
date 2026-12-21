@@ -182,10 +182,14 @@ test('stops playback, edits faults, and reduces the recorded scenario', async ({
 })
 
 test('edits persist, JSON is validated, and theme survives reload', async ({ page }) => {
+  await page.clock.install()
   await page.goto('/#workbench')
   await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000)
   await page.getByLabel('Project name').fill('Browser regression')
   await page.getByLabel('Project name').press('Enter')
+  await expect(page.getByText('Saving draft', { exact: true })).toBeVisible()
+  await page.clock.resume()
   await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Switch to light theme' }).click()
   await page.reload()

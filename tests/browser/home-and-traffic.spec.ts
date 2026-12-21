@@ -51,17 +51,24 @@ test('moves sampled requests along active links and stops drawing them on pause 
   await page.getByLabel('Simulation speed').selectOption('0.5')
   await page.getByRole('button', { name: 'Run', exact: true }).click()
   await expect(arrows.first()).toBeAttached()
-  const movesForward = await arrows.first().evaluate(async (arrow: SVGGElement) => {
-    let before = arrow.getCTM()?.e ?? 0
-    for (let index = 0; index < 12; index++) {
-      await new Promise(requestAnimationFrame)
-      const after = arrow.getCTM()?.e ?? before
-      if (after > before) return true
-      before = after
-    }
-    return false
-  })
-  expect(movesForward).toBe(true)
+  await expect
+    .poll(
+      () =>
+        link.evaluate(async (edge) => {
+          const arrow = edge.querySelector<SVGGElement>('.traffic-particle')
+          if (!arrow) return false
+          let before = arrow.getCTM()?.e ?? 0
+          for (let index = 0; index < 12 && arrow.isConnected; index++) {
+            await new Promise(requestAnimationFrame)
+            const after = arrow.getCTM()?.e ?? before
+            if (after > before) return true
+            before = after
+          }
+          return false
+        }),
+      { timeout: 3_000 },
+    )
+    .toBe(true)
 
   await page.getByRole('button', { name: 'Pause', exact: true }).click()
   await expect(arrows).toHaveCount(0)

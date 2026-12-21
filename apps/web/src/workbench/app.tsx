@@ -50,6 +50,7 @@ import { IncidentDialog } from './incident-dialog'
 import { MetricsBar, Observability } from './observability'
 import { usePlayback } from './use-playback'
 import { projects, useEditor } from './store'
+import { useDraft } from './use-draft'
 import type { SavedProject } from './store'
 import { readTheme } from '../theme'
 import { Button, IconButton, Modal, downloadJson, seconds } from './ui'
@@ -81,8 +82,6 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
   const [fitKey, setFitKey] = useState(0)
   const [dialog, setDialog] = useState<Dialog>()
   const [faultKind, setFaultKind] = useState<Fault['kind']>()
-  const [status, setStatus] = useState('Loading draft')
-  const [ready, setReady] = useState(false)
   const [saved, setSaved] = useState<SavedProject[]>([])
   const [notice, setNotice] = useState('')
   const [baseline, setBaseline] = useState<Scenario>()
@@ -109,7 +108,6 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
   const [bookmark, setBookmark] = useState<Checkpoint>()
   const file = useRef<HTMLInputElement>(null)
   const idCounter = useRef(0)
-  const storage = useRef(true)
   const validation = useMemo(() => {
     try {
       return { data: parseScenario(scenario), error: '' }
@@ -117,6 +115,14 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
       return { data: undefined, error: error instanceof Error ? error.message : String(error) }
     }
   }, [scenario])
+  const restoreDraft = useCallback(
+    (draft: Scenario) => {
+      open(draft)
+      setFitKey((key) => key + 1)
+    },
+    [open],
+  )
+  const status = useDraft(draftStorage, validation.data, restoreDraft, setNotice)
   const {
     view,
     trace,
@@ -135,40 +141,6 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
     setTrace,
   } = usePlayback(setNotice)
   const openIncident = useCallback(() => setDialog('incident'), [])
-
-  useEffect(() => {
-    if (draftStorage.current !== null) {
-      storage.current = draftStorage.current
-      if (!storage.current) setStatus('Local storage unavailable')
-      setReady(true)
-      return
-    }
-    let active = true
-    projects
-      .load()
-      .then((project) => {
-        if (!active || !project) return
-        try {
-          open(parseScenario(project.scenario))
-          setFitKey((key) => key + 1)
-        } catch {
-          setNotice('The saved draft is invalid. The built-in example is available.')
-        }
-      })
-      .catch(() => {
-        storage.current = false
-        if (active) setStatus('Local storage unavailable')
-      })
-      .finally(() => {
-        if (active) {
-          draftStorage.current = storage.current
-          setReady(true)
-        }
-      })
-    return () => {
-      active = false
-    }
-  }, [draftStorage, open])
 
   useEffect(() => {
     if (validation.data) {
@@ -190,26 +162,6 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
   useEffect(() => {
     setMinimized(undefined)
   }, [scenario, setMinimized])
-
-  useEffect(() => {
-    if (!ready || !storage.current) return
-    if (!validation.data) {
-      setStatus('Draft has validation errors')
-      return
-    }
-    setStatus('Saving draft')
-    const snapshot = validation.data
-    const timer = setTimeout(() => {
-      projects
-        .save(snapshot)
-        .then(() => setStatus('Saved locally'))
-        .catch(() => {
-          storage.current = false
-          setStatus('Local storage unavailable')
-        })
-    }, 350)
-    return () => clearTimeout(timer)
-  }, [ready, validation])
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
