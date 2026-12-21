@@ -65,6 +65,7 @@ test('moves sampled requests along active links and stops drawing them on pause 
 
   await page.getByRole('button', { name: 'Pause', exact: true }).click()
   await expect(arrows).toHaveCount(0)
+  await page.getByLabel('Simulation speed').selectOption('2')
   await page.getByRole('button', { name: 'Resume', exact: true }).click()
   await expect(link).toHaveClass(/partition-link/)
   await expect(arrows).toHaveCount(0)

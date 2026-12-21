@@ -924,11 +924,13 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
       {dialog === 'compare' && (
         <CompareDialog
           baseline={baseline}
+          candidate={validation.data}
           result={comparison}
           pairedTrace={pairedTrace}
           busy={busy}
-          error={analysisError}
+          error={analysisError || (baseline && !validation.data ? validation.error : '')}
           close={close}
+          clearResult={clearComparison}
           pin={() => {
             if (!validation.data) {
               setAnalysisError(validation.error)
@@ -939,16 +941,17 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
             close()
             setNotice('Baseline pinned. Edit the architecture and open Compare again.')
           }}
-          run={(seedCount) => {
+          run={(seedCount, faultTargets) => {
             if (!baseline || !validation.data) {
               setAnalysisError(validation.error)
               return
             }
-            analyze({ type: 'compare', baseline, candidate: validation.data, seedCount })
+            analyze({ type: 'compare', baseline, candidate: validation.data, seedCount, faultTargets })
           }}
           inspect={(requestId, seed) => {
-            if (baseline && validation.data) {
-              analyze({ type: 'compare-request', baseline, candidate: validation.data, requestId, seed })
+            if (comparison) {
+              const { baseline, candidate, faultTargets } = comparison.experiment
+              analyze({ type: 'compare-request', baseline, candidate, requestId, seed, faultTargets })
             }
           }}
         />

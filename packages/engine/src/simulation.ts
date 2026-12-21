@@ -3,6 +3,8 @@ import type { Fault, Scenario } from '@scalelab/schema'
 import { randomUnit, Scheduler } from './scheduler'
 import { Ring } from './ring'
 import { LatencyHistogram } from './latency'
+import { ServiceStations } from './service-stations'
+import type { Request } from './service-stations'
 import { linkState, nodeState } from './topology-state'
 import type { LinkState, NodeState } from './topology-state'
 import { TraceHistory } from './trace-history'
@@ -31,15 +33,6 @@ type Event =
   | { type: 'job-complete'; job: string; node: string; attempt: number }
   | { type: 'replicate'; node: string; key: number; version: number }
 
-interface Request {
-  trace: Trace
-  ordinal: number
-  sourceHash: number
-  hops: number
-  bytes: number
-  location?: string
-  fills: { node: string; epoch: number; revision: number }[]
-}
 interface Job {
   trace: Trace
   broker: string
@@ -101,6 +94,15 @@ export class Simulation {
   private clock = 0
   private eventCount = 0
   private status: EngineView['state'] = 'running'
+  private readonly service = new ServiceStations({
+    time: () => this.clock,
+    pending: (id) => this.pending.get(id),
+    schedule: (time, event) => this.schedule(time, event),
+    record: (stage, node, request, detail) => this.record(stage, node, request, detail),
+    reject: (request, node) => this.finish(request, 'queue-full', node),
+    processed: (request, node) => this.recordProcessed(request, node),
+    route: (request, node) => this.routeAfterService(request, node),
+  })
 
   constructor(input: unknown, matchTrace?: TraceMatch) {
     this.scenario = parseScenario(input)
@@ -291,14 +293,14 @@ export class Simulation {
       }
       case 'complete': {
         const request = this.pending.get(event.request)
-        if (request) this.complete(request, this.nodes.get(event.node)!)
+        if (request) this.service.complete(request, this.nodes.get(event.node)!)
         break
       }
       case 'wake': {
         const node = this.nodes.get(event.node)!
         if (node.wakeAt !== this.clock) break
         node.wakeAt = undefined
-        this.drain(node)
+        this.service.drain(node)
         break
       }
       case 'autoscale':
@@ -390,11 +392,11 @@ export class Simulation {
       case 'serverless':
       case 'compressor':
       case 'shaper':
-        this.admit(request, node)
+        this.service.admit(request, node)
         break
       case 'replica':
         if (request.trace.kind === 'write') this.finish(request, 'read-only', node.spec.id)
-        else this.admit(request, node)
+        else this.service.admit(request, node)
         break
       case 'cache':
       case 'cdn':
@@ -503,7 +505,7 @@ export class Simulation {
       worker.rejected++
       return this.failJobAttempt(job, 'queue-full', worker.spec.id)
     }
-    this.account(worker)
+    this.service.account(worker)
     worker.active.add(job.trace.id)
     this.record('processing', worker.spec.id, job, `Attempt ${job.attempt} · ${worker.spec.serviceMs} ms`)
     this.schedule(this.clock + worker.spec.serviceMs, {
@@ -515,7 +517,7 @@ export class Simulation {
   }
 
   private completeJob(job: Job, worker: NodeState) {
-    this.account(worker)
+    this.service.account(worker)
     worker.active.delete(job.trace.id)
     worker.finished++
     this.jobsCompleted++
@@ -630,29 +632,10 @@ export class Simulation {
     }
   }
 
-  private capacity(node: NodeState) {
-    const spec = node.spec
-    return spec.type === 'app'
-      ? spec.capacity * node.instances
-      : 'capacity' in spec
-        ? spec.capacity
-        : spec.type === 'shaper'
-          ? 1
-          : 0
-  }
-
-  private account(node: NodeState) {
-    const capacity = this.capacity(node)
-    if (capacity && !node.offline) {
-      node.utilizationMs += (this.clock - node.lastChanged) * Math.min(1, node.active.size / capacity)
-    }
-    node.lastChanged = this.clock
-  }
-
   private autoscale(node: NodeState) {
     if (node.spec.type !== 'app' || !node.spec.autoscaling) return
     const { minimum, maximum, target, cooldownMs, periodMs } = node.spec.autoscaling
-    this.account(node)
+    this.service.account(node)
     const utilization = (node.utilizationMs - node.windowUtilization) / (this.clock - node.windowAt)
     node.windowAt = this.clock
     node.windowUtilization = node.utilizationMs
@@ -673,93 +656,13 @@ export class Simulation {
   }
 
   private scale(node: NodeState, instances: number, cooldownMs: number) {
-    this.account(node)
+    this.service.account(node)
     node.instances = instances
     node.scaleAt = this.clock + cooldownMs
-    this.drain(node)
+    this.service.drain(node)
   }
 
-  private admit(request: Request, node: NodeState) {
-    const spec = node.spec
-    if (!('queue' in spec)) return
-    request.location = spec.id
-    if (!node.queue.size && node.active.size < this.capacity(node) && node.nextStart <= this.clock) {
-      this.start(request, node)
-      return
-    }
-    if (node.queue.size >= spec.queue) {
-      node.rejected++
-      return this.finish(request, 'queue-full', spec.id)
-    }
-    node.queue.add(request.trace.id)
-    node.peakQueue = Math.max(node.peakQueue, node.queue.size)
-    this.record('queued', spec.id, request, `Position ${node.queue.size}`)
-    this.drain(node)
-  }
-
-  private start(request: Request, node: NodeState) {
-    const spec = node.spec
-    if (!('queue' in spec)) return
-    this.account(node)
-    node.active.add(request.trace.id)
-    if (spec.type === 'database' && spec.maxRps) {
-      node.nextStart = this.clock + Math.ceil(1_000 / spec.maxRps)
-    }
-    let delay: number
-    let activity = ''
-    switch (spec.type) {
-      case 'app':
-      case 'compressor':
-        delay = spec.serviceMs
-        break
-      case 'serverless': {
-        const warm = node.warmUntil ?? []
-        while (warm.length && warm[0] <= this.clock) warm.shift()
-        const cold = warm.shift() === undefined
-        delay = spec.serviceMs + (cold ? spec.coldStartMs : 0)
-        activity = cold ? 'Cold start · ' : 'Warm invocation · '
-        break
-      }
-      case 'shaper':
-        node.nextStart = this.clock + Math.ceil(1000 / spec.rate)
-        delay = 1
-        break
-      case 'replica':
-        delay = spec.readMs
-        break
-      case 'database':
-      case 'object-store':
-        delay = request.trace.kind === 'write' ? spec.writeMs : spec.readMs
-        if (spec.type === 'object-store') delay += Math.ceil(request.bytes / spec.bytesPerMs)
-        break
-    }
-    this.record('processing', spec.id, request, `${activity}${delay} ms`)
-    this.schedule(this.clock + delay, { type: 'complete', request: request.trace.id, node: spec.id })
-  }
-
-  private drain(node: NodeState) {
-    if (node.offline) return
-    while (node.queue.size && node.active.size < this.capacity(node)) {
-      if (node.nextStart > this.clock) {
-        if (node.wakeAt !== node.nextStart) {
-          node.wakeAt = node.nextStart
-          this.schedule(node.nextStart, { type: 'wake', node: node.spec.id })
-        }
-        break
-      }
-      const id = node.queue.values().next().value!
-      node.queue.delete(id)
-      const request = this.pending.get(id)
-      if (request) this.start(request, node)
-    }
-  }
-
-  private complete(request: Request, node: NodeState) {
-    if (!node.active.has(request.trace.id)) return
-    this.account(node)
-    node.active.delete(request.trace.id)
-    node.finished++
-    if (node.spec.type === 'serverless') (node.warmUntil ??= []).push(this.clock + node.spec.idleMs)
+  private recordProcessed(request: Request, node: NodeState) {
     const replicationDetail = this.observeDataAccess(node, request)
     if (node.spec.type === 'compressor') {
       const previousBytes = request.bytes
@@ -768,7 +671,9 @@ export class Simulation {
     } else {
       this.record('processed', node.spec.id, request, replicationDetail)
     }
-    this.drain(node)
+  }
+
+  private routeAfterService(request: Request, node: NodeState) {
     if (
       node.spec.type === 'cdn' &&
       request.trace.kind === 'read' &&
@@ -852,10 +757,10 @@ export class Simulation {
     this.leaveLink(trace.id)
     const node = request.location && this.nodes.get(request.location)
     if (node && (node.active.has(trace.id) || node.queue.has(trace.id))) {
-      this.account(node)
+      this.service.account(node)
       node.active.delete(trace.id)
       node.queue.delete(trace.id)
-      this.drain(node)
+      this.service.drain(node)
     }
     trace.outcome = outcome
     trace.finished = this.clock
@@ -908,7 +813,7 @@ export class Simulation {
     switch (fault.kind) {
       case 'down':
         if (!node || node.offline) break
-        this.account(node)
+        this.service.account(node)
         node.offline = true
         node.epoch++
         node.entries.clear()
@@ -926,7 +831,7 @@ export class Simulation {
       case 'up':
         if (node) {
           const recovering = node.offline
-          this.account(node)
+          this.service.account(node)
           node.offline = false
           if (recovering && node.spec.type === 'replica') {
             for (const [key, pending] of node.replication)
@@ -937,7 +842,7 @@ export class Simulation {
                 version: pending.version,
               })
           }
-          this.drain(node)
+          this.service.drain(node)
         }
         break
       case 'scale':
@@ -988,7 +893,7 @@ export class Simulation {
   }
 
   private componentMetrics(node: NodeState): ComponentMetrics {
-    const capacity = this.capacity(node)
+    const capacity = this.service.capacity(node)
     const current = !node.offline && capacity ? Math.min(1, node.active.size / capacity) : 0
     const utilization = this.clock
       ? (node.utilizationMs + (this.clock - node.lastChanged) * current) / this.clock

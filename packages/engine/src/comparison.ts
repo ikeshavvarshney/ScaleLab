@@ -1,10 +1,43 @@
-import { parseScenario } from '@scalelab/schema'
-import type { Scenario } from '@scalelab/schema'
+import { comparisonPlanSchema, parseScenario, supportsFaultTarget } from '@scalelab/schema'
+import type { ComparisonPlan, Fault, FaultTargetMapping, Scenario } from '@scalelab/schema'
 import type { EngineView } from './model'
 import { runScenario } from './analysis'
 import { Simulation } from './simulation'
 
-function matchedCandidate(reference: Scenario, candidate: Scenario): Scenario {
+export function comparisonFaultTargets(reference: Scenario, candidate: Scenario) {
+  const kindsByTarget = new Map<string, Set<Fault['kind']>>()
+  for (const { target, kind } of reference.faults) {
+    const kinds = kindsByTarget.get(target) ?? new Set<Fault['kind']>()
+    kinds.add(kind)
+    kindsByTarget.set(target, kinds)
+  }
+  const targets = [
+    ...candidate.nodes.map(({ id, name, type }) => ({ id, name, type, link: false })),
+    ...candidate.edges.map(({ id }) => ({ id, name: id, type: undefined, link: true })),
+  ]
+  const existing = new Set<string>()
+  const missing = [...kindsByTarget].flatMap(([from, kinds]) => {
+    const choices = targets.filter(({ type, link }) =>
+      [...kinds].every((kind) => supportsFaultTarget(kind, type, link)),
+    )
+    if (choices.some(({ id }) => id === from)) {
+      existing.add(from)
+      return []
+    }
+    const name = reference.nodes.find(({ id }) => id === from)?.name ?? from
+    return [{ from, name, kinds: [...kinds], choices }]
+  })
+  return missing.map((target) => ({
+    ...target,
+    choices: target.choices.filter(({ id }) => !existing.has(id)),
+  }))
+}
+
+function matchedCandidate(
+  reference: Scenario,
+  candidate: Scenario,
+  mappings: FaultTargetMapping[],
+): Scenario {
   const traffic = reference.nodes.filter((node) => node.type === 'traffic')
   const candidateIds = new Set(
     candidate.nodes.filter((node) => node.type === 'traffic').map((node) => node.id),
@@ -12,12 +45,25 @@ function matchedCandidate(reference: Scenario, candidate: Scenario): Scenario {
   if (traffic.length !== candidateIds.size || traffic.some((node) => !candidateIds.has(node.id))) {
     throw new Error('Both architectures need the same traffic generator IDs')
   }
+  const requirements = comparisonFaultTargets(reference, candidate)
+  const mapped = new Map(mappings.map(({ from, to }) => [from, to]))
+  if (mapped.size !== mappings.length || new Set(mapped.values()).size !== mappings.length) {
+    throw new Error('Fault mappings must use distinct baseline targets and distinct candidate targets')
+  }
+  for (const { from, choices } of requirements) {
+    const to = mapped.get(from)
+    if (!to) throw new Error(`Map baseline fault target ${from} to a candidate target`)
+    if (!choices.some(({ id }) => id === to))
+      throw new Error(`Fault target ${from} cannot be mapped to ${to}`)
+  }
+  if (mapped.size !== requirements.length)
+    throw new Error('Only missing or incompatible fault targets can be mapped')
   return parseScenario({
     ...candidate,
     seed: reference.seed,
     durationMs: reference.durationMs,
     eventBudget: reference.eventBudget,
-    faults: reference.faults,
+    faults: reference.faults.map((fault) => ({ ...fault, target: mapped.get(fault.target) ?? fault.target })),
     nodes: [...traffic, ...candidate.nodes.filter((node) => node.type !== 'traffic')],
   })
 }
@@ -27,11 +73,29 @@ function seedMetrics(view: EngineView) {
   return { state: view.state, failed, throughput, p95Ms: succeeded ? p95Ms : null }
 }
 
-export function compareScenarios(reference: Scenario, candidate: Scenario, seedCount = 1) {
+export function compareScenarios(
+  reference: Scenario,
+  candidate: Scenario,
+  seedCount = 1,
+  faultTargets: FaultTargetMapping[] = [],
+) {
   if (!Number.isInteger(seedCount) || seedCount < 1 || seedCount > 5) {
     throw new Error('Compare between one and five seeds')
   }
-  const shared = matchedCandidate(reference, candidate)
+  return runComparison({
+    kind: 'scalelab-comparison',
+    version: 1,
+    baseline: reference,
+    candidate,
+    faultTargets,
+    seeds: Array.from({ length: seedCount }, (_, offset) => (reference.seed + offset) >>> 0),
+  })
+}
+
+export function runComparison(input: ComparisonPlan) {
+  const plan = comparisonPlanSchema.parse(input)
+  const { baseline: reference, candidate } = plan
+  const shared = matchedCandidate(reference, candidate, plan.faultTargets)
   const firstFailure = (scenario: Scenario) => {
     const requests = new Map<string, string>()
     const simulation = new Simulation(scenario, (trace) => {
@@ -52,8 +116,7 @@ export function compareScenarios(reference: Scenario, candidate: Scenario, seedC
   const seeds = [
     { seed: reference.seed, baseline: seedMetrics(first.view), variant: seedMetrics(second.view) },
   ]
-  for (let offset = 1; offset < seedCount; offset++) {
-    const seed = (reference.seed + offset) >>> 0
+  for (const seed of plan.seeds.slice(1)) {
     seeds.push({
       seed,
       baseline: seedMetrics(runScenario({ ...reference, seed })),
@@ -65,6 +128,7 @@ export function compareScenarios(reference: Scenario, candidate: Scenario, seedC
     baseline: first.view,
     variant: second.view,
     seeds,
+    experiment: { ...plan, results: seeds },
     exampleRequest: first.failedRequest ?? second.failedRequest ?? (source && `${source.id}:1`),
     componentRequests: new Map([...second.requests, ...first.requests]),
   }
@@ -75,6 +139,7 @@ export function compareRequest(
   candidate: Scenario,
   requestId: string,
   seed = reference.seed,
+  faultTargets: FaultTargetMapping[] = [],
 ) {
   const [source, ordinal, extra] = requestId.split(':')
   if (
@@ -90,6 +155,6 @@ export function compareRequest(
     const trace = simulation.matchingRequests().witness ?? simulation.trace(requestId)
     return { state: simulation.state, trace }
   }
-  const shared = matchedCandidate(reference, candidate)
+  const shared = matchedCandidate(reference, candidate, faultTargets)
   return { requestId, seed, baseline: match(reference), variant: match(shared) }
 }

@@ -1,12 +1,13 @@
 import { useRef, useState } from 'react'
-import { difference } from '@scalelab/engine'
-import type { Scenario } from '@scalelab/schema'
+import { comparisonFaultTargets, difference } from '@scalelab/engine'
+import type { FaultTargetMapping, Scenario } from '@scalelab/schema'
 import type { Comparison, PairedTrace } from '../simulation/protocol'
 import { TraceEvidence } from './trace-evidence'
-import { Button, Modal, number, percent } from './ui'
+import { Button, Modal, downloadJson, number, percent } from './ui'
 
 export function CompareDialog({
   baseline,
+  candidate,
   result,
   pairedTrace,
   busy,
@@ -14,21 +15,34 @@ export function CompareDialog({
   pin,
   run,
   inspect,
+  clearResult,
   close,
 }: {
   baseline?: Scenario
+  candidate?: Scenario
   result?: Comparison
   pairedTrace?: PairedTrace
   busy: boolean
   error: string
   pin: () => void
-  run: (seedCount: number) => void
+  run: (seedCount: number, faultTargets: FaultTargetMapping[]) => void
   inspect: (requestId: string, seed: number) => void
+  clearResult: () => void
   close: () => void
 }) {
   const [multipleSeeds, setMultipleSeeds] = useState((result?.seeds.length ?? 0) > 1)
   const [requestId, setRequestId] = useState<string>()
   const [seed, setSeed] = useState<number>()
+  const [mappedTargets, setMappedTargets] = useState(
+    () => new Map(result?.experiment.faultTargets.map(({ from, to }) => [from, to])),
+  )
+  const requirements = baseline && candidate ? comparisonFaultTargets(baseline, candidate) : []
+  const faultTargets = requirements.flatMap(({ from, choices }) => {
+    const to = mappedTargets.get(from)
+    return to && choices.some(({ id }) => id === to) ? [{ from, to }] : []
+  })
+  const missingMappings = faultTargets.length !== requirements.length
+  const duplicateMappings = new Set(faultTargets.map(({ to }) => to)).size !== faultTargets.length
   const requestSection = useRef<HTMLElement>(null)
   const completeSeeds =
     result?.seeds.filter(
@@ -55,6 +69,38 @@ export function CompareDialog({
           ? `Baseline: ${baseline.name}. The candidate inherits its traffic, seed, duration, and fault schedule.`
           : 'Pin the current architecture, change the candidate on the canvas, then compare both against the same workload.'}
       </p>
+      {requirements.length > 0 && (
+        <fieldset className="fault-mappings" disabled={busy}>
+          <legend>Map baseline fault targets</legend>
+          {requirements.map(({ from, name, kinds, choices }) => (
+            <label key={from} className="field">
+              {name}
+              {name !== from && ` (${from})`} · {kinds.join(', ')}
+              <select
+                aria-label={`Replacement for ${from}`}
+                value={faultTargets.find((mapping) => mapping.from === from)?.to ?? ''}
+                onChange={(event) => {
+                  const to = event.target.value
+                  setMappedTargets((current) => new Map(current).set(from, to))
+                  clearResult()
+                }}
+              >
+                <option value="">
+                  {choices.length ? 'Choose a candidate target' : 'No compatible candidate target'}
+                </option>
+                {choices.map(({ id, name }) => (
+                  <option key={id} value={id}>
+                    {name === id ? id : `${name} (${id})`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+          {duplicateMappings && (
+            <p className="field-error">Choose a different replacement for each baseline target.</p>
+          )}
+        </fieldset>
+      )}
       <div className="dialog-actions">
         <Button onClick={pin} disabled={busy}>
           {baseline ? 'Replace baseline' : 'Pin current as baseline'}
@@ -73,12 +119,17 @@ export function CompareDialog({
           onClick={() => {
             setRequestId(undefined)
             setSeed(undefined)
-            run(multipleSeeds ? 5 : 1)
+            run(multipleSeeds ? 5 : 1, faultTargets)
           }}
-          disabled={busy || !baseline}
+          disabled={busy || !baseline || !candidate || missingMappings || duplicateMappings}
         >
           {busy ? 'Comparing…' : 'Run comparison'}
         </Button>
+        {result && (
+          <Button onClick={() => downloadJson(result.experiment, 'scalelab-comparison.json')}>
+            Export comparison
+          </Button>
+        )}
       </div>
       {error && (
         <pre className="field-error" role="alert">

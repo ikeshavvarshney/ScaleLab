@@ -1,6 +1,55 @@
 import { expect, test } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 import { budgetBoundaryScenario } from '../fixtures/event-budget'
+
+test('maps a removed fault target and replays the downloaded experiment through the CLI', async ({
+  page,
+}) => {
+  await page.goto('/#workbench')
+  await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
+  const baseline = budgetBoundaryScenario(4)
+  baseline.faults = [{ kind: 'down', target: 'app', atMs: 0 }]
+  const setScenario = async (scenario: typeof baseline) => {
+    await page.getByRole('button', { name: 'Scenario JSON', exact: true }).click()
+    await page.locator('.cm-content').fill(JSON.stringify(scenario))
+    await page.getByRole('button', { name: 'Apply JSON' }).click()
+  }
+  const openCompare = () => page.getByRole('button', { name: 'Compare', exact: true }).click()
+  await setScenario(baseline)
+  await openCompare()
+  await page.getByRole('button', { name: 'Pin current as baseline' }).click()
+  await setScenario({
+    ...baseline,
+    faults: [],
+    nodes: baseline.nodes.map((node) => (node.id === 'app' ? { ...node, id: 'replacement' } : node)),
+    edges: baseline.edges.map((edge) => ({ ...edge, target: 'replacement' })),
+  })
+  await openCompare()
+  const run = page.getByRole('button', { name: 'Run comparison', exact: true })
+  await expect(run).toBeDisabled()
+  await page.getByLabel('Replacement for app').selectOption('replacement')
+  await page.getByLabel('Compare five seeds').check()
+  await run.click()
+  await expect(page.getByRole('region', { name: 'Paired seed results' }).getByRole('row')).toHaveCount(6)
+  await page.getByRole('button', { name: 'Compare request', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Candidate trace' })).toContainText('replacement offline')
+
+  const pendingDownload = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Export comparison' }).click()
+  const download = await pendingDownload
+  expect(download.suggestedFilename()).toBe('scalelab-comparison.json')
+  const path = await download.path()
+  const artifact = JSON.parse(await readFile(path, 'utf8'))
+  expect(artifact.faultTargets).toEqual([{ from: 'app', to: 'replacement' }])
+  const binary = fileURLToPath(import.meta.resolve('tsx/cli'))
+  const entry = fileURLToPath(new URL('../../apps/cli/src/index.ts', import.meta.url))
+  const replay = JSON.parse(
+    execFileSync(process.execPath, [binary, entry, 'compare', path], { encoding: 'utf8', timeout: 15_000 }),
+  )
+  expect(replay).toMatchObject({ pass: true, matchesRecordedResults: true, results: artifact.results })
+})
 
 test('production worker runs, replays, traces, and compares architectures', async ({ page }) => {
   const failures: string[] = []

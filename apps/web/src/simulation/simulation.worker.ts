@@ -150,13 +150,19 @@ self.onmessage = (message: MessageEvent<WorkerCommand>) => {
         publish()
         send({
           type: 'comparison',
-          ...compareScenarios(command.baseline, command.candidate, command.seedCount),
+          ...compareScenarios(command.baseline, command.candidate, command.seedCount, command.faultTargets),
         })
         break
       case 'compare-request':
         send({
           type: 'compared-request',
-          result: compareRequest(command.baseline, command.candidate, command.requestId, command.seed),
+          result: compareRequest(
+            command.baseline,
+            command.candidate,
+            command.requestId,
+            command.seed,
+            command.faultTargets,
+          ),
         })
         break
       case 'incident-report': {

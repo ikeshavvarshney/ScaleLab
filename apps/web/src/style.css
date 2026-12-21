@@ -1269,6 +1269,13 @@ h3 {
   align-items: center;
   gap: 6px;
 }
+.fault-mappings {
+  display: grid;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+}
 .paired-traces {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));

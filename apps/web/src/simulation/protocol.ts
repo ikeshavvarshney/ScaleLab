@@ -9,7 +9,7 @@ import type {
   compareScenarios,
   minimizeFaults,
 } from '@scalelab/engine'
-import type { Scenario } from '@scalelab/schema'
+import type { FaultTargetMapping, Scenario } from '@scalelab/schema'
 
 type RunSummary = Pick<EngineView, 'time' | 'state' | 'metrics'>
 export type CanvasFrame = Pick<EngineView, 'time' | 'components' | 'links'>
@@ -25,8 +25,21 @@ export type PairedTrace = ReturnType<typeof compareRequest>
 export type Reduction = ReturnType<typeof minimizeFaults>
 
 export type AnalysisCommand =
-  | { type: 'compare'; baseline: Scenario; candidate: Scenario; seedCount: number }
-  | { type: 'compare-request'; baseline: Scenario; candidate: Scenario; requestId: string; seed: number }
+  | {
+      type: 'compare'
+      baseline: Scenario
+      candidate: Scenario
+      seedCount: number
+      faultTargets: FaultTargetMapping[]
+    }
+  | {
+      type: 'compare-request'
+      baseline: Scenario
+      candidate: Scenario
+      requestId: string
+      seed: number
+      faultTargets: FaultTargetMapping[]
+    }
   | { type: 'incident-report'; scenario: Scenario }
   | { type: 'minimize'; scenario: Scenario; failure: Failure; scope: FailureScope }
 

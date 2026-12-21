@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
+import { compareScenarios } from '@scalelab/engine'
 import { example } from '@scalelab/scenarios'
 import { budgetBoundaryScenario, eventBudgetCases } from './fixtures/event-budget'
 
@@ -78,3 +79,43 @@ it('distinguishes failed invariants from invalid files in process exit codes', (
     rmSync(path)
   }
 }, 25_000)
+
+it('replays recorded seeds and distinguishes altered results and partial pairs', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'scalelab-experiment-'))
+  const path = join(directory, 'comparison.json')
+  const scenario = budgetBoundaryScenario(4)
+  const { experiment } = compareScenarios(scenario, scenario, 2)
+  const replay = (input: typeof experiment) => {
+    writeFileSync(path, JSON.stringify(input))
+    const result = invoke('compare', path)
+    expect(result.error).toBeUndefined()
+    return result
+  }
+  try {
+    const clean = replay(experiment)
+    expect(clean.status).toBe(0)
+    expect(JSON.parse(clean.stdout)).toMatchObject({
+      pass: true,
+      matchesRecordedResults: true,
+      results: experiment.results,
+    })
+    const altered = structuredClone(experiment)
+    altered.results[1].variant.failed++
+    const mismatch = replay(altered)
+    expect(mismatch.status).toBe(1)
+    expect(JSON.parse(mismatch.stdout)).toMatchObject({ pass: false, differingSeeds: [experiment.seeds[1]] })
+    const partialScenario = budgetBoundaryScenario(2)
+    const partial = replay(compareScenarios(partialScenario, partialScenario).experiment)
+    expect(partial.status).toBe(1)
+    expect(JSON.parse(partial.stdout)).toMatchObject({
+      pass: false,
+      matchesRecordedResults: true,
+      partialSeeds: [scenario.seed],
+    })
+    const wrongSeed = replay({ ...experiment, seeds: [...experiment.seeds].reverse() })
+    expect(wrongSeed.status).toBe(2)
+    expect(wrongSeed.stderr).toContain('start with the baseline seed')
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+}, 45_000)

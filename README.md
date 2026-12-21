@@ -32,6 +32,14 @@ pnpm cli run ./e-commerce-flash-sale.json
 
 In **Compare**, check **Compare five seeds** to see whether the change holds over several paired workloads. The component table shows rejection counts before and after scaling. Use **Compare request** to replay the same request on both architectures and inspect where their paths or outcomes diverge.
 
+When a fault's original component or link is missing from the candidate, choose a compatible replacement in **Map baseline fault targets**. The baseline still uses its original schedule. Choose **Export comparison** to save both architectures, the mappings, the seed list, and the recorded results. Replay the downloaded file with the CLI.
+
+```sh
+pnpm cli compare ./scalelab-comparison.json
+```
+
+A replay exits `0` when every pair completes and reproduces the recorded results, `1` when any pair is partial or differs, and `2` for an invalid file or configuration.
+
 To investigate an outage, select its timestamp in **Failures** or open **Incident report**. In **Traces**, choose a failed client request and select **Reduce this failure** to find a shorter schedule that preserves its failure location, request ID, and route. The canvas loops after a completed run while the recorded telemetry stays fixed.
 
 The examples library includes focused scenarios for client/server latency, crash recovery, asynchronous jobs, and replication lag. Three larger examples exercise multiple layers and scheduled changes in one run.

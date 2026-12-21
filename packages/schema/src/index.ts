@@ -175,6 +175,17 @@ const faultSchema = z.discriminatedUnion('kind', [
 ])
 export type Fault = z.infer<typeof faultSchema>
 
+export function supportsFaultTarget(
+  kind: Fault['kind'],
+  nodeType: ArchitectureNode['type'] | undefined,
+  link: boolean,
+) {
+  if (kind === 'scale') return nodeType === 'app'
+  if (kind === 'traffic') return nodeType === 'traffic'
+  if (kind === 'up' || kind === 'down') return nodeType !== undefined && nodeType !== 'traffic'
+  return link
+}
+
 export const invariantSchema = z
   .object({
     metric: z.enum(['succeeded', 'failed', 'pending', 'timeouts', 'p95Ms', 'errorRate']),
@@ -278,15 +289,7 @@ export const scenarioSchema = z
       }
     }
     scenario.faults.forEach((fault, index) => {
-      const node = nodes.get(fault.target)
-      const valid =
-        fault.kind === 'scale'
-          ? node?.type === 'app'
-          : fault.kind === 'traffic'
-            ? node?.type === 'traffic'
-            : fault.kind === 'up' || fault.kind === 'down'
-              ? node && node.type !== 'traffic'
-              : edges.has(fault.target)
+      const valid = supportsFaultTarget(fault.kind, nodes.get(fault.target)?.type, edges.has(fault.target))
       if (!valid) issue(['faults', index, 'target'], 'Select a target that supports this fault')
       if (fault.atMs > scenario.durationMs)
         issue(['faults', index, 'atMs'], 'Fault lies after the simulation ends')
@@ -317,4 +320,75 @@ export function importScenario(json: string): Scenario {
     throw new Error('Scenario is not valid JSON')
   }
   return parseScenario(input)
+}
+
+const faultTargetMappingSchema = z.object({ from: identifier, to: identifier }).strict()
+export type FaultTargetMapping = z.infer<typeof faultTargetMappingSchema>
+
+const comparisonSeed = integer(0, 0xffff_ffff)
+const comparisonMetrics = z
+  .object({
+    state: z.enum(['running', 'finished', 'budget']),
+    failed: integer(0, limits.requests),
+    throughput: z.number().nonnegative(),
+    p95Ms: integer(0, 60_000).nullable(),
+  })
+  .strict()
+
+const comparisonInputs = z
+  .object({
+    kind: z.literal('scalelab-comparison'),
+    version: z.literal(1),
+    baseline: scenarioSchema,
+    candidate: scenarioSchema,
+    seeds: z.array(comparisonSeed).min(1).max(5),
+    faultTargets: z.array(faultTargetMappingSchema).max(limits.faults),
+  })
+  .strict()
+
+function validComparisonSeeds({ baseline, seeds }: { baseline: Scenario; seeds: number[] }) {
+  return seeds[0] === baseline.seed && new Set(seeds).size === seeds.length
+}
+
+export const comparisonPlanSchema = comparisonInputs.refine(validComparisonSeeds, {
+  path: ['seeds'],
+  message: 'Seeds must be distinct and start with the baseline seed',
+})
+export type ComparisonPlan = z.infer<typeof comparisonPlanSchema>
+
+export const comparisonExperimentSchema = comparisonInputs
+  .extend({
+    results: z
+      .array(
+        z.object({ seed: comparisonSeed, baseline: comparisonMetrics, variant: comparisonMetrics }).strict(),
+      )
+      .min(1)
+      .max(5),
+  })
+  .refine(validComparisonSeeds, {
+    path: ['seeds'],
+    message: 'Seeds must be distinct and start with the baseline seed',
+  })
+  .refine(
+    ({ seeds, results }) =>
+      results.length === seeds.length && results.every((row, index) => row.seed === seeds[index]),
+    {
+      path: ['results'],
+      message: 'Results must follow the experiment seed list',
+    },
+  )
+export type ComparisonExperiment = z.infer<typeof comparisonExperimentSchema>
+export const comparisonByteLimit = 3 * limits.bytes
+
+export function importComparison(json: string): ComparisonExperiment {
+  if (json.length > comparisonByteLimit || new TextEncoder().encode(json).byteLength > comparisonByteLimit) {
+    throw new Error(`Comparison exceeds ${comparisonByteLimit} bytes`)
+  }
+  let input: unknown
+  try {
+    input = JSON.parse(json.startsWith('\uFEFF') ? json.slice(1) : json)
+  } catch {
+    throw new Error('Comparison is not valid JSON')
+  }
+  return comparisonExperimentSchema.parse(input)
 }

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { compareRequest, compareScenarios, minimizeFaults, runScenario, Simulation } from '@scalelab/engine'
+import {
+  comparisonFaultTargets,
+  compareRequest,
+  compareScenarios,
+  minimizeFaults,
+  runScenario,
+  Simulation,
+} from '@scalelab/engine'
 import type { ArchitectureNode, Scenario } from '@scalelab/schema'
 import { component, example, link } from '@scalelab/scenarios'
 
@@ -21,6 +28,44 @@ function outages(count: number): Scenario {
 }
 
 describe('paired comparison', () => {
+  it('requires an explicit compatible remapping and preserves every fault on that target', () => {
+    const baseline = outages(2)
+    baseline.faults.push({ kind: 'up', target: 'server-0', atMs: 8 })
+    const candidate = {
+      ...baseline,
+      faults: [],
+      nodes: baseline.nodes.map((node) => (node.id === 'server-0' ? { ...node, id: 'replacement' } : node)),
+      edges: baseline.edges.map((edge) =>
+        edge.target === 'server-0' ? { ...edge, target: 'replacement' } : edge,
+      ),
+    }
+    const [required] = comparisonFaultTargets(baseline, candidate)
+    expect(required).toMatchObject({
+      from: 'server-0',
+      kinds: ['down', 'up'],
+      choices: [{ id: 'replacement' }],
+    })
+    expect(() => compareScenarios(baseline, candidate)).toThrow(/Map baseline fault target server-0/)
+    expect(() => compareScenarios(baseline, candidate, 1, [{ from: 'server-0', to: 'server-1' }])).toThrow(
+      /cannot be mapped/,
+    )
+    expect(() =>
+      compareScenarios(baseline, candidate, 1, [{ from: 'server-0', to: baseline.edges[0].id }]),
+    ).toThrow(/cannot be mapped/)
+    const mapping = [{ from: 'server-0', to: 'replacement' }]
+    expect(() => compareScenarios(baseline, candidate, 1, [...mapping, ...mapping])).toThrow(
+      /distinct baseline targets/,
+    )
+    expect(() =>
+      compareScenarios(baseline, candidate, 1, [...mapping, { from: 'server-1', to: 'source-1' }]),
+    ).toThrow(/Only missing or incompatible/)
+    const result = compareScenarios(baseline, candidate, 2, mapping)
+    expect(result.experiment.faultTargets).toEqual(mapping)
+    expect(result.variant.metrics).toEqual(result.baseline.metrics)
+    const paired = compareRequest(baseline, candidate, 'source-0:1', baseline.seed, mapping)
+    expect(paired.variant.trace?.events.at(-1)).toMatchObject({ component: 'replacement', detail: 'offline' })
+  })
+
   it('pairs five seeds, wraps at the uint32 boundary, and uses the original workload on both sides', () => {
     const baseline = { ...example(1), seed: 0xfffffffe }
     baseline.edges[0].loss = 0.2

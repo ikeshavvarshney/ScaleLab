@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { importScenario, limits, parseScenario } from '@scalelab/schema'
+import {
+  comparisonByteLimit,
+  importComparison,
+  importScenario,
+  limits,
+  parseScenario,
+} from '@scalelab/schema'
 import { example } from '@scalelab/scenarios'
 
 describe('scenario validation', () => {
@@ -86,5 +92,37 @@ describe('scenario validation', () => {
     expect(() => importScenario(' '.repeat(limits.bytes + 1))).toThrow(/exceeds/)
     expect(() => importScenario('💡'.repeat(limits.bytes / 3))).toThrow(/exceeds/)
     expect(importScenario(JSON.stringify(example()))).toEqual(example())
+  })
+})
+
+describe('comparison experiment import', () => {
+  const baseline = example()
+  const metrics = { state: 'finished', failed: 0, throughput: 30, p95Ms: 20 }
+  const artifact = {
+    kind: 'scalelab-comparison',
+    version: 1,
+    baseline,
+    candidate: baseline,
+    seeds: [baseline.seed],
+    faultTargets: [],
+    results: [{ seed: baseline.seed, baseline: metrics, variant: metrics }],
+  }
+
+  it('accepts BOM-prefixed exports and bounds malformed or oversized input', () => {
+    expect(importComparison(`\uFEFF${JSON.stringify(artifact)}`)).toEqual(artifact)
+    expect(() => importComparison('{broken')).toThrow(/not valid JSON/)
+    expect(() => importComparison(' '.repeat(comparisonByteLimit + 1))).toThrow(/exceeds/)
+    expect(() => importComparison('💡'.repeat(Math.ceil(comparisonByteLimit / 3)))).toThrow(/exceeds/)
+  })
+
+  it('rejects unsupported versions, duplicate seeds, and out-of-order results', () => {
+    expect(() => importComparison(JSON.stringify({ ...artifact, version: 2 }))).toThrow(/version/)
+    expect(() =>
+      importComparison(JSON.stringify({ ...artifact, seeds: [baseline.seed, baseline.seed] })),
+    ).toThrow(/Seeds must be distinct/)
+    const results = [{ ...artifact.results[0], seed: baseline.seed + 1 }]
+    expect(() => importComparison(JSON.stringify({ ...artifact, results }))).toThrow(
+      /follow the experiment seed list/,
+    )
   })
 })

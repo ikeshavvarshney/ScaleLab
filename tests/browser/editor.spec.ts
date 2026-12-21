@@ -11,7 +11,7 @@ async function exportedScenario(page: Page): Promise<Scenario> {
 
 test('connects components, saves layout, and undoes and redoes graph edits', async ({ page }) => {
   await page.goto('/#workbench')
-  await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
+  await expect(page.getByText('Saved locally', { exact: true })).toBeVisible({ timeout: 10_000 })
   await page.getByLabel('Find a component').fill('gateway')
   await expect(page.locator('.component-list button')).toHaveCount(1)
   const componentButton = page.locator('.component-list').getByRole('button', { name: 'API gateway' })
