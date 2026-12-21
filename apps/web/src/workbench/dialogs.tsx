@@ -191,19 +191,24 @@ export function RegressionRules({
         </button>
       </form>
       <ul className="schedule-list">
-        {rules.map((rule, index) => (
-          <li key={index}>
-            <span className="mono">
-              {rule.metric} {rule.operator} {rule.value}
-            </span>
-            {results && (
-              <span className={results[index].pass ? 'green' : 'error'}>
-                {results[index].pass ? 'Pass' : 'Fail'} · observed {number.format(results[index].actual)}
+        {rules.map((rule, index) => {
+          const result = results?.[index]
+          return (
+            <li key={index}>
+              <span className="mono">
+                {rule.metric} {rule.operator} {rule.value}
               </span>
-            )}
-            <Button onClick={() => apply(rules.filter((_, position) => position !== index))}>Remove</Button>
-          </li>
-        ))}
+              {result && (
+                <span className={result.pass ? 'green' : 'error'}>
+                  {result.actual === null
+                    ? 'Fail · no successful requests to measure'
+                    : `${result.pass ? 'Pass' : 'Fail'} · observed ${number.format(result.actual)}`}
+                </span>
+              )}
+              <Button onClick={() => apply(rules.filter((_, position) => position !== index))}>Remove</Button>
+            </li>
+          )
+        })}
       </ul>
     </section>
   )

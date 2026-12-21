@@ -44,6 +44,14 @@ To investigate an outage, select its timestamp in **Failures** or open **Inciden
 
 The examples library includes focused scenarios for client/server latency, crash recovery, asynchronous jobs, and replication lag. Three larger examples exercise multiple layers and scheduled changes in one run.
 
+After reducing a failure, choose **Export failure evidence** to package the reduced scenario and the observed request ID, route, outcome, failure location and virtual finish time. Anyone with ScaleLab can replay the artifact and compare those fields to the recorded evidence, even if the request falls outside the workbench's recent trace list.
+
+```sh
+pnpm cli verify-failure ./scalelab-failure.json
+```
+
+Verification exits `0` for an exact reproduction on a completed run, `1` for a mismatch or partial run, and `2` for invalid input. Run the CLI commands from the repository root with paths relative to that directory, or use absolute paths.
+
 The **Build** palette includes 14 component types. Use CDN edge caches to test cache limits, object storage to model payload-dependent latency, serverless functions to see cold starts, payload compressors to change downstream serialization, and traffic shapers to pace a burst.
 
 | Example                   | Components / links | What to investigate                                                             |
@@ -83,6 +91,7 @@ pnpm cli run ./my-scenario.json
 ```
 
 Scenario invariants travel with the JSON. The CLI returns a machine-readable result and a nonzero exit code for an invalid input, failed invariant, or incomplete run.
+A P95 assertion requires at least one successful request. With no latency samples, the workbench shows why the assertion failed and the CLI reports `actual: null`.
 
 ## How it works
 

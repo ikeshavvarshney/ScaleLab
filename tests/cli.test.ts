@@ -1,12 +1,13 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, rmSync, rmdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
-import { compareScenarios } from '@scalelab/engine'
+import { compareScenarios, createFailureReproduction, minimizeFaults } from '@scalelab/engine'
 import { example } from '@scalelab/scenarios'
 import { budgetBoundaryScenario, eventBudgetCases } from './fixtures/event-budget'
+import { noLatencySamplesScenario } from './fixtures/precision-cases'
 
 const binary = fileURLToPath(import.meta.resolve('tsx/cli'))
 const entry = fileURLToPath(new URL('../apps/cli/src/index.ts', import.meta.url))
@@ -79,6 +80,65 @@ it('distinguishes failed invariants from invalid files in process exit codes', (
     rmSync(path)
   }
 }, 25_000)
+
+it('resolves the documented CLI path from the repository root', () => {
+  const workspace = fileURLToPath(new URL('..', import.meta.url))
+  const directory = mkdtempSync(join(workspace, '.cli-test-'))
+  const path = join(directory, 'scenario.json')
+  try {
+    writeFileSync(path, JSON.stringify(budgetBoundaryScenario(4)))
+    const response = spawnSync('pnpm', ['cli', 'run', relative(workspace, path)], {
+      cwd: workspace,
+      encoding: 'utf8',
+      shell: process.platform === 'win32',
+      timeout: 15_000,
+    })
+    expect(response.error).toBeUndefined()
+    expect(response.stderr).toBe('')
+    expect(response.status).toBe(0)
+    expect(response.stdout).toContain('"pass": true')
+  } finally {
+    rmSync(path, { force: true })
+    rmdirSync(directory)
+  }
+}, 20_000)
+
+it('reports no latency sample as a failed CLI assertion and verifies exact failure evidence', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'scalelab-evidence-'))
+  const path = join(directory, 'failure.json')
+  const scenario = noLatencySamplesScenario()
+  try {
+    writeFileSync(path, JSON.stringify(scenario))
+    const run = invoke('run', path)
+    expect(run.status).toBe(1)
+    expect(JSON.parse(run.stdout)).toMatchObject({ pass: false, invariants: [{ actual: null, pass: false }] })
+
+    const reduced = minimizeFaults(scenario, 'offline')
+    const artifact = createFailureReproduction(reduced.scenario, reduced.witness)
+    const replay = (input: typeof artifact) => {
+      writeFileSync(path, JSON.stringify(input))
+      return invoke('verify-failure', path)
+    }
+    const verified = replay(artifact)
+    expect(verified.status).toBe(0)
+    expect(JSON.parse(verified.stdout)).toMatchObject({ pass: true, trace: { outcome: 'offline' } })
+
+    const changed = replay({ ...artifact, expected: { ...artifact.expected, finishedMs: 9 } })
+    expect(changed.status).toBe(1)
+    expect(JSON.parse(changed.stdout)).toMatchObject({ pass: false, differs: { finishedMs: true } })
+
+    const partial = replay({ ...artifact, scenario: { ...artifact.scenario, eventBudget: 1 } })
+    expect(partial.status).toBe(1)
+    expect(JSON.parse(partial.stdout)).toMatchObject({ pass: false, state: 'budget' })
+
+    const invalid = replay({ ...artifact, expected: { ...artifact.expected, finishedMs: -1 } })
+    expect(invalid.status).toBe(2)
+    expect(invalid.stderr).toContain('finishedMs')
+  } finally {
+    rmSync(path, { force: true })
+    rmdirSync(directory)
+  }
+}, 60_000)
 
 it('replays recorded seeds and distinguishes altered results and partial pairs', () => {
   const directory = mkdtempSync(join(tmpdir(), 'scalelab-experiment-'))

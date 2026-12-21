@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   comparisonByteLimit,
+  failureReproductionByteLimit,
   importComparison,
+  importFailureReproduction,
   importScenario,
   limits,
   parseScenario,
@@ -93,6 +95,29 @@ describe('scenario validation', () => {
     expect(() => importScenario('💡'.repeat(limits.bytes / 3))).toThrow(/exceeds/)
     expect(importScenario(JSON.stringify(example()))).toEqual(example())
   })
+})
+
+it('validates the failure evidence version, request identifier and JSON limits', () => {
+  const artifact = {
+    kind: 'scalelab-failure',
+    version: 1,
+    scenario: example(),
+    expected: {
+      requestId: 'traffic:1',
+      outcome: 'offline',
+      target: 'checkout-a',
+      path: ['link-traffic-gateway'],
+      finishedMs: 42,
+    },
+  }
+  expect(importFailureReproduction(`\uFEFF${JSON.stringify(artifact)}`)).toEqual(artifact)
+  expect(() => importFailureReproduction(JSON.stringify({ ...artifact, version: 2 }))).toThrow(/version/)
+  expect(() =>
+    importFailureReproduction(
+      JSON.stringify({ ...artifact, expected: { ...artifact.expected, requestId: 't:0' } }),
+    ),
+  ).toThrow(/requestId/)
+  expect(() => importFailureReproduction(' '.repeat(failureReproductionByteLimit + 1))).toThrow(/exceeds/)
 })
 
 describe('comparison experiment import', () => {

@@ -1,19 +1,9 @@
 import type { Failure } from '@scalelab/engine'
-import type { Scenario } from '@scalelab/schema'
+import { createFailureReproduction } from '@scalelab/engine'
+import { failureOutcome, type Scenario } from '@scalelab/schema'
 import type { Reduction } from '../simulation/protocol'
 import { TraceEvidence } from './trace-evidence'
 import { Button, Modal, downloadJson } from './ui'
-
-const failureOptions: Failure[] = [
-  'offline',
-  'partition',
-  'packet-loss',
-  'queue-full',
-  'timeout',
-  'unroutable',
-  'rate-limit',
-  'read-only',
-]
 
 export interface ReductionFilter {
   failure: Failure
@@ -60,7 +50,7 @@ export function ReductionDialog({
             disabled={busy}
             onChange={(event) => change({ ...filter, failure: event.target.value as Failure })}
           >
-            {failureOptions.map((option) => (
+            {failureOutcome.options.map((option) => (
               <option key={option}>{option}</option>
             ))}
           </select>
@@ -129,6 +119,16 @@ export function ReductionDialog({
             <Button onClick={() => apply(result.scenario)}>Apply reduced schedule</Button>
             <Button onClick={() => downloadJson(result.scenario, 'reduced-scenario.json')}>
               Export reduced scenario
+            </Button>
+            <Button
+              onClick={() =>
+                downloadJson(
+                  createFailureReproduction(result.scenario, result.witness),
+                  'scalelab-failure.json',
+                )
+              }
+            >
+              Export failure evidence
             </Button>
           </div>
         </>

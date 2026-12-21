@@ -309,17 +309,19 @@ export function parseScenario(input: unknown): Scenario {
   return parsed.data
 }
 
-export function importScenario(json: string): Scenario {
-  if (json.length > limits.bytes || new TextEncoder().encode(json).byteLength > limits.bytes) {
-    throw new Error(`Scenario exceeds ${limits.bytes} bytes`)
+function readJson(json: string, byteLimit: number, label: string): unknown {
+  if (json.length > byteLimit || new TextEncoder().encode(json).byteLength > byteLimit) {
+    throw new Error(`${label} exceeds ${byteLimit} bytes`)
   }
-  let input: unknown
   try {
-    input = JSON.parse(json.startsWith('\uFEFF') ? json.slice(1) : json)
+    return JSON.parse(json.startsWith('\uFEFF') ? json.slice(1) : json)
   } catch {
-    throw new Error('Scenario is not valid JSON')
+    throw new Error(`${label} is not valid JSON`)
   }
-  return parseScenario(input)
+}
+
+export function importScenario(json: string): Scenario {
+  return parseScenario(readJson(json, limits.bytes, 'Scenario'))
 }
 
 const faultTargetMappingSchema = z.object({ from: identifier, to: identifier }).strict()
@@ -381,14 +383,40 @@ export type ComparisonExperiment = z.infer<typeof comparisonExperimentSchema>
 export const comparisonByteLimit = 3 * limits.bytes
 
 export function importComparison(json: string): ComparisonExperiment {
-  if (json.length > comparisonByteLimit || new TextEncoder().encode(json).byteLength > comparisonByteLimit) {
-    throw new Error(`Comparison exceeds ${comparisonByteLimit} bytes`)
-  }
-  let input: unknown
-  try {
-    input = JSON.parse(json.startsWith('\uFEFF') ? json.slice(1) : json)
-  } catch {
-    throw new Error('Comparison is not valid JSON')
-  }
-  return comparisonExperimentSchema.parse(input)
+  return comparisonExperimentSchema.parse(readJson(json, comparisonByteLimit, 'Comparison'))
+}
+
+export const failureOutcome = z.enum([
+  'timeout',
+  'offline',
+  'unroutable',
+  'partition',
+  'packet-loss',
+  'queue-full',
+  'rate-limit',
+  'read-only',
+])
+export type Failure = z.infer<typeof failureOutcome>
+
+export const failureReproductionSchema = z
+  .object({
+    kind: z.literal('scalelab-failure'),
+    version: z.literal(1),
+    scenario: scenarioSchema,
+    expected: z
+      .object({
+        requestId: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}:[1-9]\d{0,5}$/),
+        outcome: failureOutcome,
+        target: identifier,
+        path: z.array(identifier).max(limits.edges),
+        finishedMs: integer(0, limits.durationMs),
+      })
+      .strict(),
+  })
+  .strict()
+export type FailureReproduction = z.infer<typeof failureReproductionSchema>
+export const failureReproductionByteLimit = 2 * limits.bytes
+
+export function importFailureReproduction(json: string): FailureReproduction {
+  return failureReproductionSchema.parse(readJson(json, failureReproductionByteLimit, 'Failure reproduction'))
 }

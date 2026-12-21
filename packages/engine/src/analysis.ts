@@ -10,6 +10,8 @@ export function runScenario(input: unknown): EngineView {
 
 export function checkInvariants(scenario: Scenario, result: EngineView) {
   return (scenario.invariants ?? []).map((rule) => {
+    if (rule.metric === 'p95Ms' && result.metrics.succeeded === 0)
+      return { ...rule, actual: null, pass: false }
     const actual = result.metrics[rule.metric]
     const pass =
       result.state === 'finished' &&

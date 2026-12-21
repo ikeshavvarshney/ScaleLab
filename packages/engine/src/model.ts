@@ -1,14 +1,6 @@
-import type { ArchitectureNode, Scenario } from '@scalelab/schema'
+import type { ArchitectureNode, Failure, Scenario } from '@scalelab/schema'
 
-export type Failure =
-  | 'timeout'
-  | 'offline'
-  | 'unroutable'
-  | 'partition'
-  | 'packet-loss'
-  | 'queue-full'
-  | 'rate-limit'
-  | 'read-only'
+export type { Failure } from '@scalelab/schema'
 export type Outcome = 'pending' | 'success' | Failure
 export type Stage =
   | 'arrival'

@@ -1,44 +1,15 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, RefObject } from 'react'
 import { ReactFlowProvider } from '@xyflow/react'
-import {
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  AudioLines,
-  Braces,
-  Check,
-  CircleHelp,
-  Clock3,
-  Code2,
-  Database,
-  FolderOpen,
-  GitCompareArrows,
-  Layers3,
-  Moon,
-  Pause,
-  Play,
-  Plus,
-  Redo2,
-  RotateCcw,
-  Save,
-  ScanLine,
-  Search,
-  Settings2,
-  SkipForward,
-  Square,
-  Sun,
-  Undo2,
-  X,
-  Zap,
-} from 'lucide-react'
+import { AudioLines, Clock3, Code2, Database, Pause, Play, Save, Undo2, X, Zap } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { importScenario, limits, parseScenario } from '@scalelab/schema'
+import { limits, parseScenario } from '@scalelab/schema'
 import type { ArchitectureNode, Fault, Scenario } from '@scalelab/schema'
 import type { Checkpoint, EngineView, Trace } from '@scalelab/engine'
 import { requestPath } from '@scalelab/engine'
-import { addCatalogCache, component, example, exampleNames, link } from '@scalelab/scenarios'
+import { addCatalogCache, component, link } from '@scalelab/scenarios'
 import { AnimatedNumber } from './animated-number'
-import { Canvas, componentDragPrefix, componentDragType, componentLibrary } from './canvas'
+import { Canvas } from './canvas'
 import type { GraphHighlight } from './canvas'
 import { FaultDialog, RegressionRules } from './dialogs'
 import { CompareDialog } from './compare-dialog'
@@ -47,15 +18,16 @@ import type { ReductionFilter } from './reduction-dialog'
 import { useAnalysis } from './use-analysis'
 import { Inspector, NumberField } from './inspector'
 import { IncidentDialog } from './incident-dialog'
-import { MetricsBar, Observability } from './observability'
+import { Observability } from './observability'
 import { usePlayback } from './use-playback'
-import { projects, useEditor } from './store'
+import { ProjectToolbar } from './project-toolbar'
+import { RunControls } from './run-controls'
+import { useEditor } from './store'
 import { useDraft } from './use-draft'
-import type { SavedProject } from './store'
+import { WorkspaceLibrary } from './workspace-library'
 import { readTheme } from '../theme'
-import { Button, IconButton, Modal, downloadJson, seconds } from './ui'
+import { Button, IconButton, Modal, seconds } from './ui'
 
-type Pane = 'components' | 'examples' | 'projects'
 type Dialog = 'faults' | 'json' | 'compare' | 'settings' | 'help' | 'minimize' | 'incident'
 const emptyMetrics: EngineView['components'] = []
 const JsonDialog = lazy(() => import('./json-dialog'))
@@ -74,15 +46,12 @@ function simulationSignature(scenario: Scenario) {
 export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> }) {
   const { scenario, edit, undo, redo, past, future, open } = useEditor()
   const [theme, setTheme] = useState<'dark' | 'light'>(readTheme)
-  const [pane, setPane] = useState<Pane>('components')
   const [telemetryOpen, setTelemetryOpen] = useState(true)
-  const [search, setSearch] = useState('')
   const [selected, select] = useState<string | undefined>('traffic')
   const [highlighted, setHighlighted] = useState<GraphHighlight>()
   const [fitKey, setFitKey] = useState(0)
   const [dialog, setDialog] = useState<Dialog>()
   const [faultKind, setFaultKind] = useState<Fault['kind']>()
-  const [saved, setSaved] = useState<SavedProject[]>([])
   const [notice, setNotice] = useState('')
   const [baseline, setBaseline] = useState<Scenario>()
   const [reductionFilter, setReductionFilter] = useState<ReductionFilter>({
@@ -106,7 +75,6 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
   } = useAnalysis()
   const loadedSignature = useRef<string>(null)
   const [bookmark, setBookmark] = useState<Checkpoint>()
-  const file = useRef<HTMLInputElement>(null)
   const idCounter = useRef(0)
   const validation = useMemo(() => {
     try {
@@ -123,6 +91,7 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
     [open],
   )
   const status = useDraft(draftStorage, validation.data, restoreDraft, setNotice)
+  const playback = usePlayback(setNotice)
   const {
     view,
     trace,
@@ -131,15 +100,13 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
     stopped,
     activeLinks,
     canvasLoop,
-    speed,
-    setSpeed,
     checkpoint,
     send,
     requestTrace,
     seek,
     clearRecording,
     setTrace,
-  } = usePlayback(setNotice)
+  } = playback
   const openIncident = useCallback(() => setDialog('incident'), [])
 
   useEffect(() => {
@@ -188,11 +155,6 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
   const graphPlaying = Boolean(validation.data && (playing || canvasLoop?.playing))
   const graphTraffic = canvasLoop?.traffic ?? activeLinks
   const recordedTime = Math.min(view?.time ?? 0, scenario.durationMs)
-  const refreshProjects = () =>
-    projects
-      .list()
-      .then(setSaved)
-      .catch(() => setNotice('Local projects are unavailable. Export a JSON backup.'))
   const openProject = (value: Scenario) => {
     loadedSignature.current = null
     open(value)
@@ -326,159 +288,33 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
     setHighlighted({ ids: new Set(ids), kind })
     if (kind === 'context' && ids.length === 1) select(ids[0])
   }, [])
-  const projectFileName = `${
-    scenario.name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '') || 'scenario'
-  }.json`
-  const saveNamed = () => {
-    if (!validation.data) return
-    projects
-      .save(validation.data, crypto.randomUUID())
-      .then(() => {
-        setNotice('Project copy saved locally.')
-        void refreshProjects()
-      })
-      .catch(() => setNotice('Local projects are unavailable. Export a JSON backup.'))
-  }
-
   return (
     <main className="app" data-theme={theme}>
-      <header className="topbar">
-        <a className="brand" href="#" aria-label="ScaleLab home">
-          <img src="/favicon.svg" width="31" height="31" alt="" />
-          <strong>ScaleLab</strong>
-        </a>
-        <span className="top-divider" />
-        <div className="project-title">
-          <input
-            aria-label="Project name"
-            key={scenario.name}
-            defaultValue={scenario.name}
-            maxLength={96}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') event.currentTarget.blur()
-            }}
-            onBlur={(event) => {
-              const name = event.currentTarget.value.trim()
-              if (name && name !== scenario.name) edit((current) => ({ ...current, name }))
-              else event.currentTarget.value = scenario.name
-            }}
-          />
-        </div>
-        <span className="save-status" title={status}>
-          <Check size={13} />
-          {status}
-        </span>
-        <div className="top-actions">
-          <IconButton label="Undo" onClick={undo} disabled={!past.length}>
-            <Undo2 size={17} />
-          </IconButton>
-          <IconButton label="Redo" onClick={redo} disabled={!future.length}>
-            <Redo2 size={17} />
-          </IconButton>
-          <span className="top-divider" />
-          <IconButton label="Import scenario" onClick={() => file.current?.click()}>
-            <ArrowUpFromLine size={17} />
-          </IconButton>
-          <IconButton label="Export scenario" onClick={() => downloadJson(scenario, projectFileName)}>
-            <ArrowDownToLine size={17} />
-          </IconButton>
-          <IconButton label="Scenario JSON" onClick={() => setDialog('json')}>
-            <Braces size={17} />
-          </IconButton>
-          <IconButton
-            label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            onClick={() => setTheme((value) => (value === 'dark' ? 'light' : 'dark'))}
-          >
-            {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
-          </IconButton>
-          <IconButton label="Help" onClick={() => setDialog('help')}>
-            <CircleHelp size={17} />
-          </IconButton>
-        </div>
-        <input
-          hidden
-          ref={file}
-          aria-label="Import scenario file"
-          type="file"
-          accept=".json,application/json"
-          onChange={async (event) => {
-            const input = event.currentTarget
-            const uploaded = input.files?.[0]
-            input.value = ''
-            if (!uploaded) return
-            try {
-              if (uploaded.size > limits.bytes) throw new Error(`Scenario exceeds ${limits.bytes} bytes`)
-              openProject(importScenario(await uploaded.text()))
-              setNotice('Scenario imported.')
-            } catch (error) {
-              setNotice(error instanceof Error ? error.message : String(error))
-            }
-          }}
-        />
-      </header>
+      <ProjectToolbar
+        scenario={scenario}
+        status={status}
+        theme={theme}
+        canUndo={Boolean(past.length)}
+        canRedo={Boolean(future.length)}
+        undo={undo}
+        redo={redo}
+        rename={(name) => edit((current) => ({ ...current, name }))}
+        openProject={openProject}
+        editJson={() => setDialog('json')}
+        toggleTheme={() => setTheme((value) => (value === 'dark' ? 'light' : 'dark'))}
+        openHelp={() => setDialog('help')}
+        notify={setNotice}
+      />
 
-      <section className="command-deck" aria-label="Simulation controls and metrics">
-        <div className="runbar">
-          <Button className="primary run-button" onClick={run} disabled={!validation.data}>
-            {playing ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" />}
-            {playing
-              ? 'Pause'
-              : stopped || view?.state === 'finished' || view?.state === 'budget'
-                ? 'Run again'
-                : view?.processed
-                  ? 'Resume'
-                  : 'Run'}
-          </Button>
-          <IconButton
-            label="Step one event"
-            disabled={!validation.data}
-            onClick={() => send({ type: 'step' })}
-          >
-            <SkipForward size={16} />
-          </IconButton>
-          <IconButton
-            label="Stop simulation"
-            disabled={!validation.data || stopped || (!playing && !canvasLoop?.playing)}
-            onClick={() => send({ type: 'stop' })}
-          >
-            <Square size={14} />
-          </IconButton>
-          <IconButton
-            label="Reset simulation"
-            disabled={!validation.data}
-            onClick={() => send({ type: 'reset' })}
-          >
-            <RotateCcw size={15} />
-          </IconButton>
-          <select
-            className="speed"
-            aria-label="Simulation speed"
-            value={speed}
-            onChange={(event) => setSpeed(Number(event.target.value))}
-          >
-            {[0.25, 0.5, 1, 2, 4, 8].map((value) => (
-              <option key={value} value={value}>
-                {value}×
-              </option>
-            ))}
-          </select>
-          <span className="runbar-divider" aria-hidden="true" />
-          <Button onClick={() => openFault()}>
-            <Zap size={15} />{' '}
-            <span>Faults{scenario.faults.length ? ` (${scenario.faults.length})` : ''}</span>
-          </Button>
-          <Button onClick={() => setDialog('compare')}>
-            <GitCompareArrows size={15} /> <span>Compare</span>
-          </Button>
-          <IconButton label="Simulation settings" onClick={() => setDialog('settings')}>
-            <Settings2 size={16} />
-          </IconButton>
-        </div>
-        <MetricsBar view={validation.data ? view : undefined} />
-      </section>
+      <RunControls
+        playback={playback}
+        valid={Boolean(validation.data)}
+        faultCount={scenario.faults.length}
+        run={run}
+        openFault={openFault}
+        openCompare={() => setDialog('compare')}
+        openSettings={() => setDialog('settings')}
+      />
 
       <div className="main-grid" data-telemetry-open={telemetryOpen}>
         <div className="center">
@@ -607,171 +443,13 @@ export function App({ draftStorage }: { draftStorage: RefObject<boolean | null> 
           light={theme === 'light'}
         />
 
-        <aside className="library pane">
-          <div className="pane-heading">
-            <Layers3 size={15} />
-            <h2>Workspace</h2>
-          </div>
-          <div className="library-tabs" aria-label="Workspace navigation">
-            <Button
-              className={pane === 'components' ? 'active' : ''}
-              onClick={() => setPane('components')}
-              aria-pressed={pane === 'components'}
-              aria-label="Build components"
-            >
-              <Layers3 size={14} /> <span>Build</span>
-            </Button>
-            <Button
-              className={pane === 'examples' ? 'active' : ''}
-              onClick={() => setPane('examples')}
-              aria-pressed={pane === 'examples'}
-              aria-label="Examples"
-            >
-              <ScanLine size={14} /> <span>Examples</span>
-            </Button>
-            <Button
-              className={pane === 'projects' ? 'active' : ''}
-              onClick={() => {
-                setPane('projects')
-                void refreshProjects()
-              }}
-              aria-pressed={pane === 'projects'}
-              aria-label="Saved projects"
-            >
-              <FolderOpen size={14} /> <span>Saved</span>
-            </Button>
-          </div>
-          {pane === 'components' && (
-            <>
-              <label className="search">
-                <Search size={14} />
-                <input
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Find a component"
-                  aria-label="Find a component"
-                />
-              </label>
-              <h3>Components</h3>
-              <div className="component-list">
-                {(
-                  Object.entries(componentLibrary) as [
-                    ArchitectureNode['type'],
-                    typeof componentLibrary.app,
-                  ][]
-                )
-                  .filter(([, item]) => item.label.toLowerCase().includes(search.toLowerCase().trim()))
-                  .map(([type, item]) => (
-                    <button
-                      type="button"
-                      key={type}
-                      draggable
-                      onClick={() => add(type)}
-                      onDragStart={(event) => {
-                        event.dataTransfer.setData(componentDragType, type)
-                        // WebKit on Windows exposes only standard MIME types on the drop target.
-                        event.dataTransfer.setData('text/plain', `${componentDragPrefix}${type}`)
-                        event.dataTransfer.effectAllowed = 'copy'
-                      }}
-                    >
-                      <span className={`component-icon ${item.color}`}>
-                        <item.icon size={15} />
-                      </span>
-                      <span>{item.label}</span>
-                      <Plus size={13} className="add-icon" />
-                    </button>
-                  ))}
-              </div>
-              <h3>Examples</h3>
-              <div className="example-list">
-                {exampleNames.slice(0, 3).map((name, index) => (
-                  <button
-                    type="button"
-                    key={name}
-                    className={scenario.name === name ? 'active' : ''}
-                    onClick={() => openProject(example(index))}
-                  >
-                    <FolderOpen size={14} />
-                    {name}
-                  </button>
-                ))}
-              </div>
-              <Button className="all-examples" onClick={() => setPane('examples')}>
-                All examples
-              </Button>
-            </>
-          )}
-          {pane === 'examples' && (
-            <>
-              <h3>Built-in examples</h3>
-              <div className="example-list">
-                {exampleNames.map((name, index) => (
-                  <button
-                    key={name}
-                    type="button"
-                    className={scenario.name === name ? 'active' : ''}
-                    onClick={() => openProject(example(index))}
-                  >
-                    <FolderOpen size={14} />
-                    {name}
-                  </button>
-                ))}
-              </div>
-              {(scenario.description || Boolean(scenario.experiments?.length)) && (
-                <section className="scenario-guide" aria-labelledby="scenario-guide-title">
-                  <h3 id="scenario-guide-title">Scenario guide</h3>
-                  {scenario.description && <p>{scenario.description}</p>}
-                  {Boolean(scenario.experiments?.length) && (
-                    <ol>
-                      {scenario.experiments?.map((experiment, index) => (
-                        <li key={index}>{experiment}</li>
-                      ))}
-                    </ol>
-                  )}
-                </section>
-              )}
-            </>
-          )}
-          {pane === 'projects' && (
-            <>
-              <h3>Saved projects</h3>
-              <Button className="save-project" onClick={saveNamed} disabled={!validation.data}>
-                <Save size={14} />
-                Save project copy
-              </Button>
-              <div className="project-list">
-                {saved.map((project) => (
-                  <div key={project.id}>
-                    <button type="button" onClick={() => openProject(project.scenario)}>
-                      <FolderOpen size={14} />
-                      {project.name}
-                    </button>
-                    <IconButton
-                      label={`Delete ${project.name}`}
-                      onClick={() => {
-                        void projects
-                          .remove(project.id)
-                          .then(refreshProjects)
-                          .catch(() => setNotice('Unable to delete this project.'))
-                      }}
-                    >
-                      <X size={13} />
-                    </IconButton>
-                  </div>
-                ))}
-              </div>
-              {!saved.length && (
-                <p className="library-copy">
-                  Save a copy to keep an experiment alongside your current draft.
-                </p>
-              )}
-            </>
-          )}
-          <div className="library-foot">
-            <span className="status-dot healthy" />
-            Local workspace
-          </div>
-        </aside>
+        <WorkspaceLibrary
+          scenario={scenario}
+          validScenario={validation.data}
+          add={add}
+          openProject={openProject}
+          notify={setNotice}
+        />
 
         <Inspector
           scenario={scenario}

@@ -1,11 +1,45 @@
 import { expect, test, type Page } from '@playwright/test'
 import { example } from '@scalelab/scenarios'
 import { budgetBoundaryScenario, eventBudgetCases } from '../fixtures/event-budget'
+import { noLatencySamplesScenario, replicaRecoveryScenario } from '../fixtures/precision-cases'
 
 async function ready(page: Page) {
   await page.goto('/#workbench')
   await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
 }
+
+test('keeps the pre-outage replica write stale until the recovery delay passes', async ({ page }) => {
+  await ready(page)
+  await page.getByRole('button', { name: 'Scenario JSON', exact: true }).click()
+  await page.locator('.cm-content').fill(JSON.stringify(replicaRecoveryScenario()))
+  await page.getByRole('button', { name: 'Apply JSON' }).click()
+  await page.getByRole('button', { name: 'Run', exact: true }).click()
+  await expect(page.getByText('Run complete', { exact: true })).toBeVisible()
+  await page.getByRole('tab', { name: 'Traces' }).click()
+  await page.getByRole('button', { name: 'reads:1 success' }).click()
+  await expect(page.getByRole('tabpanel', { name: 'Traces' })).toContainText(
+    'Stale read: replica version 0, primary version 1',
+  )
+  await page.getByRole('button', { name: 'reads:2 success' }).click()
+  await expect(page.getByRole('tabpanel', { name: 'Traces' })).toContainText('Replica version 1')
+})
+
+test('fails a P95 assertion when all requests fail', async ({ page }) => {
+  await ready(page)
+  await page.getByRole('button', { name: 'Scenario JSON', exact: true }).click()
+  await page.locator('.cm-content').fill(JSON.stringify(noLatencySamplesScenario()))
+  await page.getByRole('button', { name: 'Apply JSON' }).click()
+  await page.getByRole('button', { name: 'Run', exact: true }).click()
+  await expect(page.getByText('Run complete', { exact: true })).toBeVisible()
+  const latency = page
+    .getByRole('region', { name: 'Simulation metrics' })
+    .locator('.metric', { hasText: 'P95 latency' })
+  await expect(latency.locator('strong')).toHaveText('—')
+  await page.getByRole('button', { name: 'Simulation settings' }).click()
+  await expect(page.getByRole('dialog', { name: 'Simulation settings' })).toContainText(
+    'Fail · no successful requests to measure',
+  )
+})
 
 test('pauses, changes speed, resets, and reports budget exhaustion', async ({ page }) => {
   await ready(page)

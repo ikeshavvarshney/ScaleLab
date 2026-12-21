@@ -40,7 +40,7 @@ export const MetricsBar = memo(function MetricsBar({ view }: { view?: EngineView
     },
     {
       title: 'P95 latency',
-      value: metrics?.p95Ms,
+      value: metrics?.succeeded ? metrics.p95Ms : undefined,
       unit: 'ms',
       icon: Timer,
       tone: 'violet',
@@ -64,7 +64,7 @@ export const MetricsBar = memo(function MetricsBar({ view }: { view?: EngineView
           <strong>
             <AnimatedNumber value={card.value} format={card.format ?? number.format} />
           </strong>{' '}
-          <span>{card.unit}</span>
+          <span>{card.value !== undefined ? card.unit : ''}</span>
         </div>
       ))}
     </section>
@@ -373,9 +373,9 @@ export const Observability = memo(function Observability({
               ['Pending', view?.metrics.pending],
               ['Dropped', view?.metrics.dropped],
               ['Timed out', view?.metrics.timeouts],
-              ['Average latency', view && milliseconds(view.metrics.averageMs)],
-              ['P50 latency', view && milliseconds(view.metrics.p50Ms)],
-              ['P99 latency', view && milliseconds(view.metrics.p99Ms)],
+              ['Average latency', view?.metrics.succeeded ? milliseconds(view.metrics.averageMs) : undefined],
+              ['P50 latency', view?.metrics.succeeded ? milliseconds(view.metrics.p50Ms) : undefined],
+              ['P99 latency', view?.metrics.succeeded ? milliseconds(view.metrics.p99Ms) : undefined],
               ['Cache hit ratio', view && percent(view.metrics.cacheHitRatio)],
               ['Jobs accepted', view?.metrics.jobsAccepted],
               ['Jobs completed', view?.metrics.jobsCompleted],

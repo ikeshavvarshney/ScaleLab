@@ -82,7 +82,7 @@ export default function Charts({ samples, light }: { samples: Sample[]; light: b
           type: 'line',
           yAxisIndex: 1,
           showSymbol: false,
-          data: samples.map((sample) => [sample.time / 1000, sample.metrics.p95Ms]),
+          data: samples.map(({ time, metrics }) => [time / 1000, metrics.succeeded ? metrics.p95Ms : null]),
         },
       ],
     })

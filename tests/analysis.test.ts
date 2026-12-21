@@ -3,9 +3,11 @@ import {
   comparisonFaultTargets,
   compareRequest,
   compareScenarios,
+  createFailureReproduction,
   minimizeFaults,
   runScenario,
   Simulation,
+  verifyFailureReproduction,
 } from '@scalelab/engine'
 import type { ArchitectureNode, Scenario } from '@scalelab/schema'
 import { component, example, link } from '@scalelab/scenarios'
@@ -135,5 +137,53 @@ describe('scoped fault reduction', () => {
     const result = minimizeFaults(scenario, 'offline', 24)
     expect(result).toMatchObject({ attempts: 32, limitReached: true, localMinimum: false })
     expect(result.scenario.faults).toEqual(scenario.faults)
+  })
+})
+
+describe('portable failure evidence', () => {
+  it('verifies exact evidence after the recorded request leaves recent history', () => {
+    const scenario = { ...outages(1), durationMs: 12_000 }
+    const requestId = 'source-0:1'
+    const simulation = new Simulation(scenario)
+    simulation.advance()
+    expect(simulation.trace(requestId)).toBeUndefined()
+
+    const { witness, scenario: reduced } = minimizeFaults(scenario, 'offline', 1, { requestId })
+    const artifact = createFailureReproduction(reduced, witness)
+    expect(verifyFailureReproduction(artifact)).toMatchObject({
+      pass: true,
+      state: 'finished',
+      trace: { id: requestId, outcome: 'offline' },
+      expected: { target: 'server-0', path: ['link-source-0-server-0'], finishedMs: 0 },
+      differs: { outcome: false, target: false, path: false, finishedMs: false },
+    })
+    expect(
+      verifyFailureReproduction({
+        ...artifact,
+        expected: { ...artifact.expected, path: ['different-link'] },
+      }),
+    ).toMatchObject({ pass: false, differs: { path: true, outcome: false } })
+  })
+
+  it('rejects unrelated failures and reports a missing or healthy request', () => {
+    const scenario = outages(2)
+    const { witness, scenario: reduced } = minimizeFaults(scenario, 'offline', 1, { requestId: 'source-0:1' })
+    const artifact = createFailureReproduction(reduced, witness)
+    expect(
+      verifyFailureReproduction({
+        ...artifact,
+        scenario,
+        expected: { ...artifact.expected, requestId: 'source-1:1' },
+      }),
+    ).toMatchObject({ pass: false, differs: { target: true, path: true, outcome: false } })
+    expect(
+      verifyFailureReproduction({
+        ...artifact,
+        expected: { ...artifact.expected, requestId: 'source-0:2' },
+      }),
+    ).toMatchObject({ pass: false, trace: null })
+    const healthy = verifyFailureReproduction({ ...artifact, scenario: { ...reduced, faults: [] } })
+    expect(healthy).toMatchObject({ pass: false, trace: { outcome: 'success' }, differs: { outcome: true } })
+    expect(() => createFailureReproduction(reduced, healthy.trace!)).toThrow(/completed client failure/)
   })
 })

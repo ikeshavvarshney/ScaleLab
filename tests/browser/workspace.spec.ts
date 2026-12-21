@@ -147,6 +147,22 @@ test('reduces the observed client failure with its request and route selected', 
   await expect(dialog.getByLabel('Preserve observed route')).toBeChecked()
   await dialog.getByRole('button', { name: 'Reduce schedule' }).click()
   await expect(dialog.getByText('Matching failure trace').locator('..')).toContainText('link-traffic-app')
+  const pendingDownload = page.waitForEvent('download')
+  await dialog.getByRole('button', { name: 'Export failure evidence' }).click()
+  const download = await pendingDownload
+  expect(download.suggestedFilename()).toBe('scalelab-failure.json')
+  const binary = fileURLToPath(import.meta.resolve('tsx/cli'))
+  const entry = fileURLToPath(new URL('../../apps/cli/src/index.ts', import.meta.url))
+  const verified = JSON.parse(
+    execFileSync(process.execPath, [binary, entry, 'verify-failure', await download.path()], {
+      encoding: 'utf8',
+      timeout: 15_000,
+    }),
+  )
+  expect(verified).toMatchObject({
+    pass: true,
+    expected: { requestId: 'traffic:1', outcome: 'offline', target: 'app', path: ['link-traffic-app'] },
+  })
   await dialog.getByRole('button', { name: 'Apply reduced schedule' }).click()
   await expect(dialog).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Faults (1)' })).toBeVisible()

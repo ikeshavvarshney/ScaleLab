@@ -1,7 +1,14 @@
 import { readFile, stat } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
-import { checkInvariants, runComparison, runScenario } from '@scalelab/engine'
-import { comparisonByteLimit, importComparison, importScenario, limits } from '@scalelab/schema'
+import { checkInvariants, runComparison, runScenario, verifyFailureReproduction } from '@scalelab/engine'
+import {
+  comparisonByteLimit,
+  failureReproductionByteLimit,
+  importComparison,
+  importFailureReproduction,
+  importScenario,
+  limits,
+} from '@scalelab/schema'
 import { example, exampleNames } from '@scalelab/scenarios'
 
 async function readInput(path: string, maxBytes: number, label: string) {
@@ -13,6 +20,15 @@ async function main(args: string[]) {
   const [command, value] = args
   if (command === 'examples') {
     console.log(JSON.stringify(exampleNames, null, 2))
+    return
+  }
+  if (command === 'verify-failure' && value) {
+    const artifact = importFailureReproduction(
+      await readInput(value, failureReproductionByteLimit, 'Failure reproduction'),
+    )
+    const result = verifyFailureReproduction(artifact)
+    console.log(JSON.stringify(result, null, 2))
+    if (!result.pass) process.exitCode = 1
     return
   }
   if (command === 'compare' && value) {
@@ -36,7 +52,12 @@ async function main(args: string[]) {
   }
   if (command !== 'run' || !value) {
     console.log(
-      'Usage: pnpm cli run <scenario.json | example:index> | pnpm cli compare <comparison.json> | pnpm cli examples',
+      [
+        'Usage: pnpm cli run <scenario.json | example:index>',
+        '       pnpm cli compare <comparison.json>',
+        '       pnpm cli verify-failure <failure.json>',
+        '       pnpm cli examples',
+      ].join('\n'),
     )
     process.exitCode = args.length ? 2 : 0
     return

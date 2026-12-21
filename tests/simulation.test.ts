@@ -12,6 +12,7 @@ import {
 import type { ArchitectureNode, Scenario } from '@scalelab/schema'
 import { addCatalogCache, component, example, exampleNames, link } from '@scalelab/scenarios'
 import { budgetBoundaryScenario } from './fixtures/event-budget'
+import { noLatencySamplesScenario, replicaRecoveryScenario } from './fixtures/precision-cases'
 
 const makeLink = (source: string, target: string, latencyMs = 0) => ({
   ...link(source, target),
@@ -580,6 +581,35 @@ describe('asynchronous infrastructure', () => {
 })
 
 describe('reproducibility and analysis', () => {
+  it('delivers outstanding replica updates after the full recovery delay', () => {
+    const simulation = new Simulation(replicaRecoveryScenario())
+    simulation.advance(189)
+    expect(simulation.snapshot().metrics.replicationLagMs).toBe(188)
+    simulation.advance(190)
+    expect(simulation.snapshot().metrics.replicationLagMs).toBe(0)
+    simulation.advance()
+    expect(simulation.trace('writes:1')).toMatchObject({ finished: 1, outcome: 'success' })
+    expect(simulation.trace('reads:1')).toMatchObject({ finished: 111, outcome: 'success' })
+    expect(simulation.trace('reads:1')?.events).toContainEqual(
+      expect.objectContaining({ detail: 'Stale read: replica version 0, primary version 1' }),
+    )
+    expect(simulation.trace('reads:2')?.events).toContainEqual(
+      expect.objectContaining({ time: 221, detail: 'Replica version 1' }),
+    )
+    expect(simulation.snapshot().metrics).toMatchObject({ replicaReads: 2, staleReads: 1 })
+  })
+
+  it('distinguishes unavailable latency from a measured percentile', () => {
+    const scenario = noLatencySamplesScenario()
+    const failed = runScenario(scenario)
+    expect(failed.metrics).toMatchObject({ succeeded: 0, failed: 1 })
+    expect(checkInvariants(scenario, failed)).toMatchObject([{ actual: null, pass: false }])
+
+    const healthy = { ...scenario, faults: [] }
+    const measured = runScenario(healthy)
+    expect(measured.metrics).toMatchObject({ succeeded: 1, p95Ms: 5 })
+    expect(checkInvariants(healthy, measured)).toMatchObject([{ actual: 5, pass: true }])
+  })
   it('restores the exact event position including simultaneous events', () => {
     const scenario = example(5)
     const first = new Simulation(scenario)

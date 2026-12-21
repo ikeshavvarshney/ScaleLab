@@ -18,7 +18,7 @@
     "test:e2e": "playwright install chromium && playwright test",
     "test:mutation": "stryker run",
     "benchmark": "tsx benchmarks/run.ts",
-    "cli": "pnpm --filter @scalelab/cli start",
+    "cli": "tsx apps/cli/src/index.ts",
     "format": "prettier --write ."
   },
   "devDependencies": {
