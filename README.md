@@ -19,6 +19,8 @@ pnpm dev
 
 Open the URL printed by Vite and choose **Open workbench**. A fresh workspace starts with the **E-commerce flash sale** architecture. No account, API key, or external service is required.
 
+See the [ScaleLab user guide](docs/user-guide.md) for a tour of the controls, component settings, and telemetry.
+
 ## Try the flash sale
 
 1. Load **E-commerce flash sale** and run at **8×** until **Run complete** appears. Open **Bottlenecks**. The two checkout servers reject 417 requests between them, and the database rejects zero. Select a finding to highlight its component.
